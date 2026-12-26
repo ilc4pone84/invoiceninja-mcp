@@ -18,8 +18,12 @@ const MARKER = "Angelegt von Claude über MCP";
 const projects: Record<string, Record<string, unknown>> = {
   p1: { id: "p1", number: "0001", name: "Relaunch", client_id: "c1", client: { name: "Kunde Eins" }, task_rate: 90, budgeted_hours: 40, budgeted_amount: 3600, due_date: "2027-03-31", private_notes: "eigene Notiz" },
   p2: { id: "p2", number: "0002", name: "Wartung", client_id: "c2", client: { name: "Kunde Zwei" }, task_rate: 0, budgeted_hours: 0, budgeted_amount: 0, private_notes: `${MARKER}\nalt` },
+  p3: { id: "p3", number: "0003", name: "Shop", client_id: "c1", client: { name: "Kunde Eins" }, task_rate: 0 },
   alt1: { id: "alt1", name: "Alt", client_id: "c1", task_rate: 80, archived_at: 1700000000 },
+  weg1: { id: "weg1", name: "Weg", client_id: "c1", task_rate: 80, is_deleted: true },
 };
+const active = [projects.p1!, projects.p2!, projects.p3!];
+let listed = active;
 
 const fakeNinja = (async (u: string, init: RequestInit) => {
   const url = new URL(u);
@@ -29,7 +33,7 @@ const fakeNinja = (async (u: string, init: RequestInit) => {
   const path = url.pathname.replace("/api/v1", "");
   const ok = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
   if (path === "/projects" && method === "GET") {
-    return ok({ data: [projects.p1, projects.p2], meta: { pagination: { total: 2, count: 2, per_page: 500, current_page: 1, total_pages: 1 } } });
+    return ok({ data: listed, meta: { pagination: { total: listed.length, count: listed.length, per_page: 500, current_page: 1, total_pages: 1 } } });
   }
   if (path === "/projects" && method === "POST") return ok({ data: { id: "neu1", task_rate: 0, ...body } });
   const m = path.match(/^\/projects\/(\w+)$/);
@@ -53,6 +57,7 @@ afterAll(() => close());
 beforeEach(() => {
   calls = [];
   notes = [];
+  listed = active;
 });
 
 async function call(name: string, args: Record<string, unknown>) {
@@ -70,6 +75,7 @@ describe("Projekte lesen", () => {
     expect(q.get("status")).toBe("active");
     expect(q.get("filter")).toBe("a");
     expect(q.get("include")).toBe("client");
+    expect(q.get("sort")).toBe("name|asc");
     expect(r.text).toContain('"stundensatz": 90');
     expect(r.text).toContain('"budget_betrag": 3600');
     expect(r.text).toContain("Standardsatz von Kunde oder Firma");
@@ -85,10 +91,17 @@ describe("Projekte lesen", () => {
   });
 
   it("blättert in der gefilterten Liste", async () => {
-    const r = await call("projekte_auflisten", { seite: 2, pro_seite: 1 });
-    expect(r.text).toContain("Wartung");
+    const r = await call("projekte_auflisten", { kunde_id: "c1", seite: 2, pro_seite: 1 });
+    expect(r.text).toContain("Shop");
     expect(r.text).not.toContain("Relaunch");
+    expect(r.text).toContain('"gesamt": 2');
     expect(r.text).toContain('"seiten": 2');
+  });
+
+  it("weist auf eine unvollständige Liste hin", async () => {
+    listed = Array.from({ length: 5000 }, () => projects.p1!);
+    const r = await call("projekte_auflisten", { pro_seite: 1 });
+    expect(r.text).toContain("Liste unvollständig");
   });
 
   it("zeigt ein Projekt mit Notiz", async () => {
@@ -102,7 +115,7 @@ describe("Projekte lesen", () => {
 
 describe("Projekte schreiben", () => {
   it("legt ein Projekt mit Markierung an und meldet es ohne Namen", async () => {
-    await call("projekt_anlegen", { kunde_id: "c1", name: "Neu", stundensatz: 95, budget_stunden: 20, budget_betrag: 1900, faellig: "2027-06-30", private_notiz: "intern" });
+    await call("projekt_anlegen", { kunde_id: "c1", name: "Neu", stundensatz: 95, budget_stunden: 20, budget_betrag: 1900, faellig: "2027-06-30", oeffentliche_notiz: "öffentlich", private_notiz: "intern" });
     const post = calls.find((x) => x.method === "POST")!;
     expect(post.url.pathname).toBe("/api/v1/projects");
     expect(post.url.search).toBe("");
@@ -113,6 +126,7 @@ describe("Projekte schreiben", () => {
       budgeted_hours: 20,
       budgeted_amount: 1900,
       due_date: "2027-06-30",
+      public_notes: "öffentlich",
       private_notes: `${MARKER}\nintern`,
     });
     expect(notes).toEqual(["Projekt angelegt: ID neu1"]);
@@ -131,9 +145,26 @@ describe("Projekte schreiben", () => {
     expect(notes).toEqual(["Projekt geändert: ID p1"]);
   });
 
+  it("sendet beim Ändern auch 0 und leere Notizen", async () => {
+    await call("projekt_aendern", { projekt_id: "p1", stundensatz: 0, budget_stunden: 0, budget_betrag: 0, oeffentliche_notiz: "", private_notiz: "" });
+    expect(calls.find((x) => x.method === "PUT")!.body).toEqual({
+      task_rate: 0,
+      budgeted_hours: 0,
+      budgeted_amount: 0,
+      public_notes: "",
+      private_notes: "",
+    });
+  });
+
   it("sagt, für welche Aufgaben ein neuer Satz gilt", async () => {
     const r = await call("projekt_aendern", { projekt_id: "p1", stundensatz: 100 });
     expect(r.text).toContain("Aufgaben mit eigenem Satz behalten ihn");
+  });
+
+  it("gibt keinen Hinweis, wenn der Satz gleich bleibt", async () => {
+    const r = await call("projekt_aendern", { projekt_id: "p1", stundensatz: 90 });
+    expect(r.isError).toBe(false);
+    expect(r.text).not.toContain("Aufgaben mit eigenem Satz behalten ihn");
   });
 
   it("behält eine vorhandene Markierung und fügt keine neue hinzu", async () => {
@@ -143,9 +174,28 @@ describe("Projekte schreiben", () => {
     expect(puts).toEqual([{ private_notes: `${MARKER}\nneu` }, { private_notes: "neu" }]);
   });
 
-  it("ändert nichts ohne Angaben, bei archivierten Projekten und bei falschen Eingaben", async () => {
-    expect((await call("projekt_aendern", { projekt_id: "p1" })).text).toMatch(/Keine Änderung/);
-    expect((await call("projekt_aendern", { projekt_id: "alt1", name: "Neu" })).text).toMatch(/archiviert oder gelöscht/);
+  it("verdoppelt die Markierung nicht, wenn die neue Notiz sie schon enthält", async () => {
+    await call("projekt_aendern", { projekt_id: "p2", private_notiz: `${MARKER}\nneu` });
+    expect(calls.find((x) => x.method === "PUT")!.body).toEqual({ private_notes: `${MARKER}\nneu` });
+  });
+
+  it("meldet einen Fehler, wenn keine Änderung angegeben ist", async () => {
+    const r = await call("projekt_aendern", { projekt_id: "p1" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/Keine Änderung/);
+    expect(calls).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  it.each([["archiviertes", "alt1"], ["gelöschtes", "weg1"]])("ändert ein %s Projekt nicht", async (_, projekt_id) => {
+    const r = await call("projekt_aendern", { projekt_id, name: "Neu" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/archiviert oder gelöscht/);
+    expect(calls.some((x) => x.method !== "GET")).toBe(false);
+    expect(notes).toEqual([]);
+  });
+
+  it("ändert nichts bei falschen Eingaben", async () => {
     expect((await call("projekt_aendern", { projekt_id: "../users", name: "Neu" })).isError).toBe(true);
     expect((await call("projekt_anlegen", { kunde_id: "c1", name: " " })).isError).toBe(true);
     expect(calls.some((x) => x.method !== "GET")).toBe(false);

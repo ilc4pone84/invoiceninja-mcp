@@ -5,10 +5,9 @@ import type { NinjaClient } from "../ninja.js";
 import type { Notifier } from "../notify.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
+import { READ } from "./read.js";
+import { marked, UPDATE, WRITE } from "./write.js";
 
-const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
-const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
-const UPDATE = { ...WRITE, idempotentHint: true } as const;
 const id = z.string().regex(/^[A-Za-z0-9]{1,32}$/, "ID aus Invoice Ninja");
 
 const NO_RATE = "kein eigener Satz, es gilt der Standardsatz von Kunde oder Firma";
@@ -123,7 +122,7 @@ export function registerProjectTools(server: McpServer, ninja: NinjaClient, noti
       const r = await ninja.post<{ data: Ninja }>("/projects", {
         client_id: kunde_id,
         ...projectBody(a),
-        private_notes: a.private_notiz ? `${marker}\n${a.private_notiz}` : marker,
+        private_notes: marked(marker, a.private_notiz),
       });
       await notify(`Projekt angelegt: ID ${r.data.id}`);
       return f.result({ angelegt: detail(r.data) });
@@ -147,7 +146,7 @@ export function registerProjectTools(server: McpServer, ninja: NinjaClient, noti
       }
       // Die Markierung sagt, wer das Projekt angelegt hat. Sie bleibt, kommt beim Ändern aber nie dazu.
       if (a.private_notiz !== undefined && String(cur.private_notes ?? "").includes(marker) && !a.private_notiz.includes(marker)) {
-        body.private_notes = a.private_notiz ? `${marker}\n${a.private_notiz}` : marker;
+        body.private_notes = marked(marker, a.private_notiz);
       }
       const r = await ninja.put<{ data: Ninja }>(`/projects/${projekt_id}`, body);
       await notify(`Projekt geändert: ID ${projekt_id}`);
