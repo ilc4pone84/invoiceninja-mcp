@@ -16,7 +16,7 @@ Jeder Entwurf, jede Ausgabe und jeder Kunde trägt `Angelegt von Claude über MC
 
 ## Werkzeuge
 
-Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_auflisten`, `rechnung_anzeigen`, `angebote_auflisten`, `angebot_anzeigen`, `zahlungen_auflisten`, `ausgaben_auflisten`, `stammdaten_auflisten`, `auswertung`, `aufgaben_auflisten`, `aufgabe_anzeigen`.
+Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_auflisten`, `rechnung_anzeigen`, `angebote_auflisten`, `angebot_anzeigen`, `zahlungen_auflisten`, `ausgaben_auflisten`, `stammdaten_auflisten`, `auswertung`, `aufgaben_auflisten`, `aufgabe_anzeigen`, `stunden_auswerten`.
 
 Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entwurf_anlegen`, `angebot_entwurf_aendern`, `ausgabe_anlegen`, `kunde_anlegen`.
 

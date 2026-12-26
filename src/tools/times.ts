@@ -2,10 +2,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ListResponse, NinjaClient } from "../ninja.js";
-import { parseLog, seconds, standOf, toLocal, type Entry } from "../timelog.js";
+import { dayEnd, dayStart, parseLog, seconds, standOf, summarize, toLocal, type Entry, type Totals } from "../timelog.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
-import { id, page, paging, READ } from "./read.js";
+import { date, id, page, paging, READ } from "./read.js";
 
 const INCLUDE = "client,project,status,invoice";
 const hours = (sec: number) => f.round2(sec / 3600);
@@ -47,6 +47,18 @@ function summary(t: Ninja, zone: string, now: number) {
     stand_hinweis: hinweis,
     rechnung_id: t.invoice_id || undefined,
     ...times(t, zone, now).fields,
+  };
+}
+
+function totals(t: Totals) {
+  const all = Object.values(t.billable).reduce((a, x) => a + x, t.nonBillable);
+  return {
+    offen: hours(t.billable.offen),
+    im_entwurf: hours(t.billable["im Entwurf"]),
+    abgerechnet: hours(t.billable.abgerechnet),
+    stand_unbekannt: hours(t.billable.unbekannt) || undefined,
+    nicht_abrechenbar: hours(t.nonBillable),
+    gesamt: hours(all),
   };
 }
 
@@ -151,6 +163,55 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
           })),
         },
         zeitzone: zone,
+      });
+    },
+  );
+
+  server.registerTool(
+    "stunden_auswerten",
+    {
+      title: "Stunden auswerten",
+      description:
+        "Stunden je Projekt in einem Zeitraum: offen, im Entwurf, abgerechnet und nicht abrechenbar. Einträge über den Rand zählen anteilig, laufende Timer bis jetzt, archivierte Aufgaben zählen mit.",
+      inputSchema: { von: date, bis: date.describe("letzter Tag, zählt ganz mit"), projekt_id: id.optional(), kunde_id: id.optional() },
+      annotations: READ,
+    },
+    async ({ von, bis, projekt_id, kunde_id }) => {
+      if (bis < von) return f.errorResult("'bis' liegt vor 'von'.");
+      const from = dayStart(von, zone);
+      const to = dayEnd(bis, zone);
+      // Der Zeitraumfilter von Invoice Ninja sieht nur den ersten Eintrag einer Aufgabe. Deshalb alle laden und selbst schneiden.
+      const { items, truncated } = await ninja.getAll<Ninja>("/tasks", {
+        project_tasks: projekt_id,
+        client_id: kunde_id,
+        status: "active,archived",
+        include: INCLUDE,
+        sort: "id|asc",
+      });
+      const s = summarize(items, { from, to, now: nowSeconds() });
+      const hinweise = [
+        s.cut && `${s.cut} Einträge reichen über den Rand des Zeitraums und zählen anteilig.`,
+        s.noProject.tasks && `${s.noProject.tasks} Aufgaben ohne Projekt mit ${hours(s.noProject.seconds)} Stunden sind nicht in den Summen. Bitte einem Projekt zuordnen.`,
+        s.unreadable.length && `Zeiten unlesbar, nicht in den Summen: ${names(s.unreadable)}`,
+        s.unknown.tasks && `${s.unknown.tasks} Aufgaben mit ${hours(s.unknown.seconds)} Stunden haben eine Rechnung, die der Server nicht sehen darf. Sie zählen nur in 'gesamt'.`,
+        truncated && "Mehr als 5000 Aufgaben, Summen unvollständig",
+      ].filter(Boolean);
+      return f.result({
+        zeitraum: { von, bis },
+        zeitzone: zone,
+        projekte: s.projects
+          .map((p) => ({
+            projekt: p.project.name,
+            projekt_id: p.project.id,
+            kunde: f.clientName(p.project) || undefined,
+            ...totals(p),
+            laufende_timer: p.running.length
+              ? p.running.map(({ task, since }) => ({ aufgabe_id: task.id, nummer: task.number || undefined, laeuft_seit: toLocal(since, zone) }))
+              : undefined,
+          }))
+          .sort((a, b) => [a.kunde, a.projekt].join(" ").localeCompare([b.kunde, b.projekt].join(" "), "de")),
+        gesamt: totals(s.total),
+        hinweise: hinweise.length ? hinweise : undefined,
       });
     },
   );

@@ -79,3 +79,97 @@ export function standOf(task: Ninja): { stand: Stand; hinweis?: string } {
   if (status === "6") return { stand: "offen", hinweis: "Die Rechnung ist rückgängig gemacht." };
   return { stand: status === "1" ? "im Entwurf" : "abgerechnet" };
 }
+
+const DAY = 86_400;
+
+/** Beginn eines Tages in der Zeitzone, auch an Tagen mit Zeitumstellung. */
+export function dayStart(day: string, zone: string): number {
+  const utc = Date.parse(`${day}T00:00:00Z`) / 1000;
+  if (Number.isNaN(utc) || new Date(utc * 1000).toISOString().slice(0, 10) !== day) throw new Error(`Ungültiges Datum: ${day}`);
+  // Der Versatz vom Vortag oder vom Folgetag gilt. Der frühere Zeitpunkt, der schon auf dem Tag liegt, ist sein Beginn.
+  const starts = [utc - DAY, utc + DAY].map((near) => utc - offsetAt(near, zone)).filter((t) => toLocal(t, zone).startsWith(day));
+  return Math.min(...starts);
+}
+
+function offsetAt(ts: number, zone: string): number {
+  return Date.parse(`${toLocal(ts, zone).slice(0, 19)}Z`) / 1000 - ts;
+}
+
+/** Beginn des Folgetags, damit ein Zeitraum seinen letzten Tag ganz enthält. */
+export function dayEnd(day: string, zone: string): number {
+  dayStart(day, zone); // prüft das Datum
+  return dayStart(new Date(Date.parse(`${day}T00:00:00Z`) + DAY * 1000).toISOString().slice(0, 10), zone);
+}
+
+/** Sekunden des Eintrags im Zeitraum [from, to). */
+export function clip(entry: Entry, from: number, to: number, now: number): number {
+  return Math.max(0, Math.min(entry.end ?? now, to) - Math.max(entry.start, from));
+}
+
+export interface Totals {
+  /** abrechenbare Sekunden je Stand */
+  billable: Record<Stand, number>;
+  nonBillable: number;
+}
+
+export interface ProjectTotals extends Totals {
+  project: Ninja;
+  running: Array<{ task: Ninja; since: number }>;
+}
+
+export interface Summary {
+  projects: ProjectTotals[];
+  total: Totals;
+  /** Einträge, die über den Rand des Zeitraums reichen */
+  cut: number;
+  noProject: { tasks: number; seconds: number };
+  unknown: { tasks: number; seconds: number };
+  unreadable: Ninja[];
+}
+
+const emptyTotals = (): Totals => ({ billable: { offen: 0, "im Entwurf": 0, abgerechnet: 0, unbekannt: 0 }, nonBillable: 0 });
+
+/** Stunden je Projekt im Zeitraum [from, to). Rundet nicht. */
+export function summarize(tasks: Ninja[], { from, to, now }: { from: number; to: number; now: number }): Summary {
+  const projects = new Map<string, ProjectTotals>();
+  const out: Summary = { projects: [], total: emptyTotals(), cut: 0, noProject: { tasks: 0, seconds: 0 }, unknown: { tasks: 0, seconds: 0 }, unreadable: [] };
+
+  for (const task of tasks) {
+    let entries: Entry[];
+    try {
+      entries = parseLog(task.time_log);
+    } catch {
+      out.unreadable.push(task);
+      continue;
+    }
+    const inPeriod = entries.map((entry) => ({ entry, sec: clip(entry, from, to, now) })).filter((x) => x.sec > 0);
+    if (inPeriod.length === 0) continue;
+    out.cut += inPeriod.filter((x) => x.sec < seconds(x.entry, now)).length;
+
+    if (!task.project_id) {
+      out.noProject.tasks++;
+      out.noProject.seconds += inPeriod.reduce((a, x) => a + x.sec, 0);
+      continue;
+    }
+    const key = String(task.project_id);
+    const p = projects.get(key) ?? { ...emptyTotals(), project: { client: task.client, ...(task.project as Ninja | undefined), id: key }, running: [] };
+    projects.set(key, p);
+
+    const { stand } = standOf(task);
+    let billable = 0;
+    for (const { entry, sec } of inPeriod) {
+      if (entry.end === null) p.running.push({ task, since: entry.start });
+      for (const t of [p, out.total]) {
+        if (entry.billable) t.billable[stand] += sec;
+        else t.nonBillable += sec;
+      }
+      if (entry.billable) billable += sec;
+    }
+    if (stand === "unbekannt" && billable > 0) {
+      out.unknown.tasks++;
+      out.unknown.seconds += billable;
+    }
+  }
+  out.projects = [...projects.values()];
+  return out;
+}

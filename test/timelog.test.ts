@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLog, seconds, standOf, toLocal } from "../src/timelog.js";
+import { clip, dayEnd, dayStart, parseLog, seconds, standOf, summarize, toLocal } from "../src/timelog.js";
 
 const BERLIN = "Europe/Berlin";
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -55,5 +55,106 @@ describe("standOf", () => {
     expect(withInvoice({ id: "r1", status_id: "2", is_deleted: true })).toMatchObject({ stand: "offen", hinweis: expect.stringContaining("gelöscht") });
     expect(withInvoice({ id: "r1", status_id: "5" })).toMatchObject({ stand: "offen", hinweis: expect.stringContaining("storniert") });
     expect(withInvoice({ id: "r1", status_id: "6" })).toMatchObject({ stand: "offen", hinweis: expect.stringContaining("rückgängig") });
+  });
+});
+
+describe("dayStart und dayEnd", () => {
+  const hoursOf = (day: string, zone = BERLIN) => (dayEnd(day, zone) - dayStart(day, zone)) / 3600;
+  it("beginnt um Mitternacht der Zeitzone", () => {
+    expect(dayStart("2026-12-01", BERLIN)).toBe(ts("2026-11-30T23:00:00Z"));
+    expect(dayStart("2026-07-01", BERLIN)).toBe(ts("2026-06-30T22:00:00Z"));
+    expect(dayStart("2026-07-01", "America/New_York")).toBe(ts("2026-07-01T04:00:00Z"));
+    expect(dayEnd("2026-12-31", BERLIN)).toBe(ts("2026-12-31T23:00:00Z"));
+  });
+  it("kennt die Zeitumstellung", () => {
+    expect(hoursOf("2026-03-29")).toBe(23);
+    expect(hoursOf("2026-10-25")).toBe(25);
+    expect(hoursOf("2026-10-26")).toBe(24);
+  });
+  it("beginnt später, wenn es Mitternacht nicht gibt", () => {
+    // Chile stellt um 24 Uhr auf 1 Uhr vor
+    expect(toLocal(dayStart("2025-09-07", "America/Santiago"), "America/Santiago")).toBe("2025-09-07T01:00:00-03:00");
+  });
+  it.each([["2026-02-30"], ["2026-13-01"]])("lehnt %s ab", (day) => {
+    expect(() => dayStart(day, BERLIN)).toThrow(/Ungültiges Datum/);
+    expect(() => dayEnd(day, BERLIN)).toThrow(/Ungültiges Datum/);
+  });
+});
+
+describe("clip", () => {
+  const e = { start: 100, end: 200, text: "", billable: true };
+  it("schneidet an beiden Rändern", () => {
+    expect(clip(e, 0, 1000, 999)).toBe(100);
+    expect(clip(e, 150, 1000, 999)).toBe(50);
+    expect(clip(e, 0, 120, 999)).toBe(20);
+    expect(clip(e, 200, 300, 999)).toBe(0);
+    expect(clip(e, 0, 100, 999)).toBe(0);
+  });
+  it("zählt laufende Einträge bis jetzt, höchstens bis zum Ende des Zeitraums", () => {
+    expect(clip({ ...e, end: null }, 0, 1000, 130)).toBe(30);
+    expect(clip({ ...e, end: null }, 0, 120, 130)).toBe(20);
+  });
+});
+
+describe("summarize", () => {
+  const H = 3600;
+  const now = ts("2027-03-01T00:00:00Z");
+  const month = (m: string, last: string) => ({ from: dayStart(`${m}-01`, BERLIN), to: dayEnd(`${m}-${last}`, BERLIN), now });
+  const november = month("2026-11", "30");
+  const december = month("2026-12", "31");
+  const at = (iso: string, h: number, billable = true) => [ts(iso), ts(iso) + h * H, "", billable];
+  const task = (log: unknown[][], extra: Record<string, unknown> = {}) => ({ id: "t", project_id: "p1", project: { name: "Relaunch" }, invoice_id: "", time_log: JSON.stringify(log), ...extra });
+  const invoice = (status_id: string) => ({ invoice_id: "r1", invoice: { id: "r1", status_id } });
+
+  it("teilt einen Eintrag über die Monatsgrenze", () => {
+    // 30.11. 22:00 bis 1.12. 02:00 Ortszeit
+    const tasks = [task([at("2026-11-30T21:00:00Z", 4)])];
+    for (const period of [november, december]) {
+      const s = summarize(tasks, period);
+      expect(s.total.billable.offen).toBe(2 * H);
+      expect(s.cut).toBe(1);
+    }
+  });
+
+  it("ergibt über alle Monate genau die erfasste Zeit", () => {
+    const tasks = [task([at("2026-10-24T22:00:00Z", 30), at("2026-11-30T20:13:07Z", 9), at("2026-12-31T22:59:59Z", 1), [ts("2026-10-31T22:30:00Z"), ts("2026-10-31T23:30:07Z"), "", true]])];
+    const months = [month("2026-10", "31"), november, december, month("2027-01", "31")];
+    expect(months.reduce((a, m) => a + summarize(tasks, m).total.billable.offen, 0)).toBe(41 * H + 7);
+  });
+
+  it("trennt nach Stand und Projekt, nicht abrechenbar daneben", () => {
+    const day = "2026-12-10T08:00:00Z";
+    const s = summarize(
+      [
+        task([at(day, 1), at(day, 2, false)]),
+        task([at(day, 3)], invoice("1")),
+        task([at(day, 4)], invoice("4")),
+        task([at(day, 5)], { invoice_id: "r9" }),
+        task([at(day, 6)], { project_id: "p2", project: { name: "Shop" } }),
+      ],
+      december,
+    );
+    expect(s.projects.map((p) => [p.project.id, p.project.name])).toEqual([["p1", "Relaunch"], ["p2", "Shop"]]);
+    expect(s.projects[0]).toMatchObject({ billable: { offen: H, "im Entwurf": 3 * H, abgerechnet: 4 * H, unbekannt: 5 * H }, nonBillable: 2 * H });
+    expect(s.total).toEqual({ billable: { offen: 7 * H, "im Entwurf": 3 * H, abgerechnet: 4 * H, unbekannt: 5 * H }, nonBillable: 2 * H });
+    expect(s.unknown).toEqual({ tasks: 1, seconds: 5 * H });
+    expect(s.cut).toBe(0);
+  });
+
+  it("lässt Aufgaben ohne Projekt und mit unlesbaren Zeiten aus den Summen und meldet sie", () => {
+    const s = summarize([task([at("2026-12-10T08:00:00Z", 3)], { project_id: "" }), task([], { id: "kaputt", time_log: "[[" })], december);
+    expect(s.projects).toEqual([]);
+    expect(s.total.billable.offen).toBe(0);
+    expect(s.noProject).toEqual({ tasks: 1, seconds: 3 * H });
+    expect(s.unreadable.map((t) => t.id)).toEqual(["kaputt"]);
+  });
+
+  it("nennt laufende Timer und lässt Projekte ohne Stunden im Zeitraum weg", () => {
+    const start = ts("2026-12-15T10:00:00Z");
+    const tasks = [task([[start, 0]]), task([at("2026-11-10T08:00:00Z", 1)], { project_id: "p2" })];
+    const s = summarize(tasks, { ...december, now: start + H });
+    expect(s.projects).toHaveLength(1);
+    expect(s.projects[0]).toMatchObject({ billable: { offen: H }, running: [{ since: start }] });
+    expect(s.cut).toBe(0);
   });
 });

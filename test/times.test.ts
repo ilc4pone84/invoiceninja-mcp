@@ -174,3 +174,59 @@ describe("aufgaben_auflisten", () => {
     expect(r.data.hinweise).toEqual(["Zeiten unlesbar, Timer nicht geprüft: T3 (t3)"]);
   });
 });
+
+describe("stunden_auswerten", () => {
+  const december = { von: "2026-12-01", bis: "2026-12-31" };
+
+  it("lädt aktive und archivierte Aufgaben aller Seiten und summiert je Projekt", async () => {
+    pages = [[tasks.t1!], [tasks.t2!]];
+    const r = await call("stunden_auswerten", { ...december, projekt_id: "p1", kunde_id: "c1" });
+    const queries = calls.map((x) => Object.fromEntries(x.url.searchParams));
+    expect(queries.map((q) => q.page)).toEqual(["1", "2"]);
+    expect(queries[0]).toMatchObject({ project_tasks: "p1", client_id: "c1", status: "active,archived", include: "client,project,status,invoice" });
+    expect(r.data.zeitzone).toBe("Europe/Berlin");
+    expect(r.data.projekte).toHaveLength(1);
+    expect(r.data.projekte[0]).toMatchObject({
+      projekt: "Relaunch",
+      projekt_id: "p1",
+      kunde: "Kunde Eins",
+      nicht_abrechenbar: 0.5,
+      gesamt: 3.5,
+      laufende_timer: [{ aufgabe_id: "t2", nummer: "T2", laeuft_seit: "2026-12-15T12:00:00+01:00" }],
+    });
+    expect(r.data.gesamt).toMatchObject({ nicht_abrechenbar: 0.5, gesamt: 3.5 });
+    expect(r.data).not.toHaveProperty("hinweise");
+  });
+
+  it("weist auf alles hin, was die Summen verändert", async () => {
+    const day = ts("2026-12-10T08:00:00Z");
+    pages = [
+      [
+        tasks.t3!,
+        task("rand", { time_log: log([ts("2026-11-30T21:00:00Z"), ts("2026-12-01T01:00:00Z")]) }),
+        task("frei", { project_id: "", project: undefined, time_log: log([day, day + 5400]) }),
+        task("blind", { invoice_id: "r9", time_log: log([day, day + 3600]) }),
+      ],
+    ];
+    const r = await call("stunden_auswerten", december);
+    expect(r.data.hinweise).toEqual([
+      expect.stringMatching(/^1 Einträge reichen über den Rand/),
+      expect.stringMatching(/^1 Aufgaben ohne Projekt mit 1.5 Stunden/),
+      "Zeiten unlesbar, nicht in den Summen: T3 (t3)",
+      expect.stringMatching(/^1 Aufgaben mit 1 Stunden haben eine Rechnung/),
+    ]);
+    expect(r.data.gesamt.gesamt).toBe(3);
+  });
+
+  it("weist auf unvollständige Summen hin", async () => {
+    pages = [Array.from({ length: 5000 }, () => tasks.t1!)];
+    const r = await call("stunden_auswerten", december);
+    expect(r.data.hinweise).toEqual(["Mehr als 5000 Aufgaben, Summen unvollständig"]);
+  });
+
+  it("lehnt einen verdrehten Zeitraum und ein falsches Datum ab", async () => {
+    expect((await call("stunden_auswerten", { von: "2026-12-31", bis: "2026-12-01" })).text).toMatch(/liegt vor/);
+    expect((await call("stunden_auswerten", { von: "2026-02-01", bis: "2026-02-30" })).text).toMatch(/Ungültiges Datum/);
+    expect(calls).toEqual([]);
+  });
+});

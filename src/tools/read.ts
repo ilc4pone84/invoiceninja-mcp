@@ -6,7 +6,7 @@ import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 
 export const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum als JJJJ-MM-TT");
+export const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum als JJJJ-MM-TT");
 export const id = z.string().regex(/^[A-Za-z0-9]{1,32}$/, "ID aus Invoice Ninja");
 export const page = {
   seite: z.number().int().min(1).default(1).describe("Seite, beginnt bei 1"),
