@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clip, dayEnd, dayStart, parseLog, seconds, standOf, summarize, toLocal } from "../src/timelog.js";
+import { clip, dayEnd, dayStart, parseLog, rateOf, seconds, standOf, summarize, toLocal } from "../src/timelog.js";
 
 const BERLIN = "Europe/Berlin";
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -111,7 +111,7 @@ describe("summarize", () => {
     const tasks = [task([at("2026-11-30T21:00:00Z", 4)])];
     for (const period of [november, december]) {
       const s = summarize(tasks, period);
-      expect(s.total.billable.offen).toBe(2 * H);
+      expect(s.total.billable.offen.seconds).toBe(2 * H);
       expect(s.cut).toBe(1);
     }
   });
@@ -119,7 +119,7 @@ describe("summarize", () => {
   it("ergibt über alle Monate genau die erfasste Zeit", () => {
     const tasks = [task([at("2026-10-24T22:00:00Z", 30), at("2026-11-30T20:13:07Z", 9), at("2026-12-31T22:59:59Z", 1), [ts("2026-10-31T22:30:00Z"), ts("2026-10-31T23:30:07Z"), "", true]])];
     const months = [month("2026-10", "31"), november, december, month("2027-01", "31")];
-    expect(months.reduce((a, m) => a + summarize(tasks, m).total.billable.offen, 0)).toBe(41 * H + 7);
+    expect(months.reduce((a, m) => a + summarize(tasks, m).total.billable.offen.seconds, 0)).toBe(41 * H + 7);
   });
 
   it("trennt nach Stand und Projekt, nicht abrechenbar daneben", () => {
@@ -135,8 +135,14 @@ describe("summarize", () => {
       december,
     );
     expect(s.projects.map((p) => [p.project.id, p.project.name])).toEqual([["p1", "Relaunch"], ["p2", "Shop"]]);
-    expect(s.projects[0]).toMatchObject({ billable: { offen: H, "im Entwurf": 3 * H, abgerechnet: 4 * H, unbekannt: 5 * H }, nonBillable: 2 * H });
-    expect(s.total).toEqual({ billable: { offen: 7 * H, "im Entwurf": 3 * H, abgerechnet: 4 * H, unbekannt: 5 * H }, nonBillable: 2 * H });
+    expect(s.projects[0]).toMatchObject({
+      billable: { offen: { seconds: H }, "im Entwurf": { seconds: 3 * H }, abgerechnet: { seconds: 4 * H }, unbekannt: { seconds: 5 * H } },
+      nonBillable: 2 * H,
+    });
+    expect(s.total).toMatchObject({
+      billable: { offen: { seconds: 7 * H }, "im Entwurf": { seconds: 3 * H }, abgerechnet: { seconds: 4 * H }, unbekannt: { seconds: 5 * H } },
+      nonBillable: 2 * H,
+    });
     expect(s.unknown).toEqual({ tasks: 1, seconds: 5 * H });
     expect(s.cut).toBe(0);
   });
@@ -144,7 +150,7 @@ describe("summarize", () => {
   it("lässt Aufgaben ohne Projekt und mit unlesbaren Zeiten aus den Summen und meldet sie", () => {
     const s = summarize([task([at("2026-12-10T08:00:00Z", 3)], { project_id: "" }), task([], { id: "kaputt", time_log: "[[" })], december);
     expect(s.projects).toEqual([]);
-    expect(s.total.billable.offen).toBe(0);
+    expect(s.total.billable.offen.seconds).toBe(0);
     expect(s.noProject).toEqual({ tasks: 1, seconds: 3 * H });
     expect(s.unreadable.map((t) => t.id)).toEqual(["kaputt"]);
   });
@@ -154,7 +160,38 @@ describe("summarize", () => {
     const tasks = [task([[start, 0]]), task([at("2026-11-10T08:00:00Z", 1)], { project_id: "p2" })];
     const s = summarize(tasks, { ...december, now: start + H });
     expect(s.projects).toHaveLength(1);
-    expect(s.projects[0]).toMatchObject({ billable: { offen: H }, running: [{ since: start }] });
+    expect(s.projects[0]).toMatchObject({ billable: { offen: { seconds: H } }, running: [{ since: start }] });
     expect(s.cut).toBe(0);
+  });
+
+  it("rechnet Beträge mit dem Satz der Aufgabe vor dem des Projekts und trennt Stunden ohne Satz", () => {
+    const day = "2026-12-10T08:00:00Z";
+    const project = { name: "Relaunch", task_rate: 90 };
+    const s = summarize(
+      [task([at(day, 2), at(day, 1, false)], { project }), task([at(day, 1)], { project, rate: 120 }), task([at(day, 3)], { project_id: "p2", project: { task_rate: 0 }, rate: 0 })],
+      december,
+    );
+    expect(s.projects[0]!.billable.offen).toEqual({ seconds: 3 * H, amount: 300, unrated: 0 });
+    expect(s.projects[1]!.billable.offen).toEqual({ seconds: 3 * H, amount: 0, unrated: 3 * H });
+    expect(s.total.billable.offen).toEqual({ seconds: 6 * H, amount: 300, unrated: 3 * H });
+  });
+
+  it("zählt für das Kontingent alle abrechenbaren Stunden seit Beginn, auch aus Aufgaben außerhalb des Zeitraums", () => {
+    const project = { name: "Relaunch", task_rate: 100 };
+    const s = summarize(
+      [task([at("2026-11-10T08:00:00Z", 4), at("2026-11-11T08:00:00Z", 1, false)], { project }), task([at("2026-12-10T08:00:00Z", 2)], { project })],
+      december,
+    );
+    expect(s.projects[0]!.billable.offen.seconds).toBe(2 * H);
+    expect(s.projects[0]!.sinceStart).toEqual({ seconds: 6 * H, amount: 600, unrated: 0 });
+  });
+});
+
+describe("rateOf", () => {
+  it("nimmt den Satz der Aufgabe, sonst den des Projekts, sonst keinen", () => {
+    expect(rateOf({ rate: 120, project: { task_rate: 90 } })).toBe(120);
+    expect(rateOf({ rate: 0, project: { task_rate: 90 } })).toBe(90);
+    expect(rateOf({ rate: 0, project: { task_rate: 0 } })).toBeUndefined();
+    expect(rateOf({ rate: 0 })).toBeUndefined();
   });
 });

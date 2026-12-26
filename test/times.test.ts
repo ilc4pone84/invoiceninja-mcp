@@ -229,4 +229,31 @@ describe("stunden_auswerten", () => {
     expect((await call("stunden_auswerten", { von: "2026-02-01", bis: "2026-02-30" })).text).toMatch(/Ungültiges Datum/);
     expect(calls).toEqual([]);
   });
+
+  it("nennt Beträge und das überschrittene Kontingent seit Projektbeginn", async () => {
+    pages = [[tasks.t1!, task("alt", { time_log: log([ts("2026-10-05T08:00:00Z"), ts("2026-10-05T12:00:00Z")]) })]];
+    const r = await call("stunden_auswerten", december);
+    expect(r.data.projekte[0]).toMatchObject({
+      offen: { stunden: 2, betrag: 180 },
+      im_entwurf: { stunden: 0, betrag: 0 },
+      kontingent: { stunden: { verbraucht: 6, budget: 5, rest: -1 }, betrag: { verbraucht: 540, budget: 400, rest: -140 } },
+    });
+    expect(r.data.projekte[0]).not.toHaveProperty("stunden_ohne_satz");
+    expect(r.data.projekte[0].kontingent.betrag).not.toHaveProperty("hinweis");
+    expect(r.data["beträge"]).toContain("nicht aus der Rechnung");
+  });
+
+  it("rechnet ohne Satz keinen Betrag und nennt den Vergleich unvollständig", async () => {
+    pages = [[{ ...tasks.t1!, project: { ...project, task_rate: 0, budgeted_hours: 0 } }]];
+    const [p] = (await call("stunden_auswerten", december)).data.projekte;
+    expect(p.offen).toEqual({ stunden: 2, betrag: "Standardsatz, nicht berechnet" });
+    expect(p.stunden_ohne_satz).toEqual({ stunden: 2, betrag: "Standardsatz, nicht berechnet" });
+    expect(p.kontingent).toEqual({ betrag: { verbraucht: 0, budget: 400, rest: 400, hinweis: expect.stringMatching(/^Unvollständig: 2 Stunden/) } });
+  });
+
+  it("lässt den Vergleich ohne Budget weg", async () => {
+    pages = [[{ ...tasks.t1!, project: { ...project, budgeted_hours: 0, budgeted_amount: 0 } }]];
+    const [p] = (await call("stunden_auswerten", december)).data.projekte;
+    expect(p).not.toHaveProperty("kontingent");
+  });
 });

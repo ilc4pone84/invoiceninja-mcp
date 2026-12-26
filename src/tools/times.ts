@@ -2,7 +2,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ListResponse, NinjaClient } from "../ninja.js";
-import { dayEnd, dayStart, parseLog, seconds, standOf, summarize, toLocal, type Entry, type Totals } from "../timelog.js";
+import { dayEnd, dayStart, parseLog, seconds, standOf, summarize, toLocal, type Entry, type ProjectTotals, type Sum, type Totals } from "../timelog.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 import { date, id, page, paging, READ } from "./read.js";
@@ -50,15 +50,42 @@ function summary(t: Ninja, zone: string, now: number) {
   };
 }
 
+const NO_RATE = "Standardsatz, nicht berechnet";
+
+function sum(s: Sum) {
+  return { stunden: hours(s.seconds), betrag: s.seconds > 0 && s.unrated === s.seconds ? NO_RATE : f.round2(s.amount) };
+}
+
 function totals(t: Totals) {
-  const all = Object.values(t.billable).reduce((a, x) => a + x, t.nonBillable);
+  const billable = Object.values(t.billable);
+  const unrated = billable.reduce((a, x) => a + x.unrated, 0);
   return {
-    offen: hours(t.billable.offen),
-    im_entwurf: hours(t.billable["im Entwurf"]),
-    abgerechnet: hours(t.billable.abgerechnet),
-    stand_unbekannt: hours(t.billable.unbekannt) || undefined,
+    offen: sum(t.billable.offen),
+    im_entwurf: sum(t.billable["im Entwurf"]),
+    abgerechnet: sum(t.billable.abgerechnet),
+    stand_unbekannt: t.billable.unbekannt.seconds ? sum(t.billable.unbekannt) : undefined,
     nicht_abrechenbar: hours(t.nonBillable),
-    gesamt: hours(all),
+    gesamt: hours(billable.reduce((a, x) => a + x.seconds, t.nonBillable)),
+    stunden_ohne_satz: unrated ? { stunden: hours(unrated), betrag: NO_RATE } : undefined,
+  };
+}
+
+/** Verbrauch seit Projektbeginn gegen das Budget. Ein Budget von 0 heißt „keines“. */
+function quota({ project, sinceStart: s }: ProjectTotals) {
+  const budgetHours = Number(project.budgeted_hours ?? 0);
+  const budgetAmount = Number(project.budgeted_amount ?? 0);
+  if (!(budgetHours > 0) && !(budgetAmount > 0)) return undefined;
+  return {
+    stunden: budgetHours > 0 ? { verbraucht: hours(s.seconds), budget: budgetHours, rest: f.round2(budgetHours - s.seconds / 3600) } : undefined,
+    betrag:
+      budgetAmount > 0
+        ? {
+            verbraucht: f.round2(s.amount),
+            budget: budgetAmount,
+            rest: f.round2(budgetAmount - s.amount),
+            hinweis: s.unrated ? `Unvollständig: ${hours(s.unrated)} Stunden ohne eigenen Satz fehlen im Betrag.` : undefined,
+          }
+        : undefined,
   };
 }
 
@@ -172,7 +199,7 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
     {
       title: "Stunden auswerten",
       description:
-        "Stunden je Projekt in einem Zeitraum: offen, im Entwurf, abgerechnet und nicht abrechenbar. Einträge über den Rand zählen anteilig, laufende Timer bis jetzt, archivierte Aufgaben zählen mit.",
+        "Stunden und Beträge je Projekt in einem Zeitraum: offen, im Entwurf, abgerechnet und nicht abrechenbar, dazu das Kontingent seit Projektbeginn. Einträge über den Rand zählen anteilig, laufende Timer bis jetzt, archivierte Aufgaben zählen mit.",
       inputSchema: { von: date, bis: date.describe("letzter Tag, zählt ganz mit"), projekt_id: id.optional(), kunde_id: id.optional() },
       annotations: READ,
     },
@@ -205,12 +232,14 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
             projekt_id: p.project.id,
             kunde: f.clientName(p.project) || undefined,
             ...totals(p),
+            kontingent: quota(p),
             laufende_timer: p.running.length
               ? p.running.map(({ task, since }) => ({ aufgabe_id: task.id, nummer: task.number || undefined, laeuft_seit: toLocal(since, zone) }))
               : undefined,
           }))
           .sort((a, b) => [a.kunde, a.projekt].join(" ").localeCompare([b.kunde, b.projekt].join(" "), "de")),
         gesamt: totals(s.total),
+        beträge: "Stunden mal Satz von Aufgabe oder Projekt, nicht aus der Rechnung. Eine von Hand geänderte Rechnung kann abweichen. Ohne Umrechnung fremder Währungen",
         hinweise: hinweise.length ? hinweise : undefined,
       });
     },

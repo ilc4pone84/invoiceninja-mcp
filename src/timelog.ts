@@ -106,14 +106,29 @@ export function clip(entry: Entry, from: number, to: number, now: number): numbe
   return Math.max(0, Math.min(entry.end ?? now, to) - Math.max(entry.start, from));
 }
 
+/** Satz der Aufgabe, sonst des Projekts. 0 heißt „kein eigener Satz“, dann gilt der Standardsatz, den der Server nicht kennt. */
+export function rateOf(task: Ninja): number | undefined {
+  return [task.rate, (task.project as Ninja | undefined)?.task_rate].map(Number).find((r) => r > 0);
+}
+
+export interface Sum {
+  seconds: number;
+  /** nur aus Sekunden mit bekanntem Satz */
+  amount: number;
+  /** Sekunden ohne bekannten Satz, in seconds enthalten */
+  unrated: number;
+}
+
 export interface Totals {
-  /** abrechenbare Sekunden je Stand */
-  billable: Record<Stand, number>;
+  /** abrechenbar, je Stand */
+  billable: Record<Stand, Sum>;
   nonBillable: number;
 }
 
 export interface ProjectTotals extends Totals {
   project: Ninja;
+  /** abrechenbar seit Projektbeginn, unabhängig vom Zeitraum */
+  sinceStart: Sum;
   running: Array<{ task: Ninja; since: number }>;
 }
 
@@ -127,9 +142,19 @@ export interface Summary {
   unreadable: Ninja[];
 }
 
-const emptyTotals = (): Totals => ({ billable: { offen: 0, "im Entwurf": 0, abgerechnet: 0, unbekannt: 0 }, nonBillable: 0 });
+const emptySum = (): Sum => ({ seconds: 0, amount: 0, unrated: 0 });
+const emptyTotals = (): Totals => ({
+  billable: { offen: emptySum(), "im Entwurf": emptySum(), abgerechnet: emptySum(), unbekannt: emptySum() },
+  nonBillable: 0,
+});
 
-/** Stunden je Projekt im Zeitraum [from, to). Rundet nicht. */
+function add(sum: Sum, sec: number, rate: number | undefined) {
+  sum.seconds += sec;
+  if (rate === undefined) sum.unrated += sec;
+  else sum.amount += (sec / 3600) * rate;
+}
+
+/** Stunden und Beträge je Projekt im Zeitraum [from, to). Rundet nicht. */
 export function summarize(tasks: Ninja[], { from, to, now }: { from: number; to: number; now: number }): Summary {
   const projects = new Map<string, ProjectTotals>();
   const out: Summary = { projects: [], total: emptyTotals(), cut: 0, noProject: { tasks: 0, seconds: 0 }, unknown: { tasks: 0, seconds: 0 }, unreadable: [] };
@@ -143,24 +168,27 @@ export function summarize(tasks: Ninja[], { from, to, now }: { from: number; to:
       continue;
     }
     const inPeriod = entries.map((entry) => ({ entry, sec: clip(entry, from, to, now) })).filter((x) => x.sec > 0);
-    if (inPeriod.length === 0) continue;
     out.cut += inPeriod.filter((x) => x.sec < seconds(x.entry, now)).length;
 
     if (!task.project_id) {
+      if (inPeriod.length === 0) continue;
       out.noProject.tasks++;
       out.noProject.seconds += inPeriod.reduce((a, x) => a + x.sec, 0);
       continue;
     }
     const key = String(task.project_id);
-    const p = projects.get(key) ?? { ...emptyTotals(), project: { client: task.client, ...(task.project as Ninja | undefined), id: key }, running: [] };
+    const p = projects.get(key) ?? { ...emptyTotals(), project: { client: task.client, ...(task.project as Ninja | undefined), id: key }, sinceStart: emptySum(), running: [] };
     projects.set(key, p);
+
+    const rate = rateOf(task);
+    for (const e of entries) if (e.billable) add(p.sinceStart, seconds(e, now), rate);
 
     const { stand } = standOf(task);
     let billable = 0;
     for (const { entry, sec } of inPeriod) {
       if (entry.end === null) p.running.push({ task, since: entry.start });
       for (const t of [p, out.total]) {
-        if (entry.billable) t.billable[stand] += sec;
+        if (entry.billable) add(t.billable[stand], sec, rate);
         else t.nonBillable += sec;
       }
       if (entry.billable) billable += sec;
@@ -170,6 +198,6 @@ export function summarize(tasks: Ninja[], { from, to, now }: { from: number; to:
       out.unknown.seconds += billable;
     }
   }
-  out.projects = [...projects.values()];
+  out.projects = [...projects.values()].filter((p) => p.nonBillable > 0 || Object.values(p.billable).some((x) => x.seconds > 0));
   return out;
 }

@@ -20,6 +20,8 @@ Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_aufl
 
 Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entwurf_anlegen`, `angebot_entwurf_aendern`, `ausgabe_anlegen`, `kunde_anlegen`.
 
+Beträge in `stunden_auswerten` sind berechnet (Stunden mal Satz von Aufgabe oder Projekt) und nicht aus der Rechnung gelesen. Hat beides keinen Satz, gilt in Invoice Ninja der Standardsatz, den der Server nicht kennt. Die Ausgabe weist diese Stunden getrennt aus.
+
 ## Anmeldung
 
 Der Server steht hinter Cloudflare Access mit Managed OAuth. Er prüft das Access-JWT (`Cf-Access-Jwt-Assertion`) ein zweites Mal gegen Team-Domain, AUD und `ALLOWED_EMAILS`. Transport: Streamable HTTP unter `/mcp`, zustandslos. `/health` ist ohne Anmeldung erreichbar.
