@@ -99,3 +99,56 @@ describe("Projekte lesen", () => {
     expect(r.text).toContain("Kunde Eins");
   });
 });
+
+describe("Projekte schreiben", () => {
+  it("legt ein Projekt mit Markierung an und meldet es ohne Namen", async () => {
+    await call("projekt_anlegen", { kunde_id: "c1", name: "Neu", stundensatz: 95, budget_stunden: 20, budget_betrag: 1900, faellig: "2027-06-30", private_notiz: "intern" });
+    const post = calls.find((x) => x.method === "POST")!;
+    expect(post.url.pathname).toBe("/api/v1/projects");
+    expect(post.url.search).toBe("");
+    expect(post.body).toEqual({
+      client_id: "c1",
+      name: "Neu",
+      task_rate: 95,
+      budgeted_hours: 20,
+      budgeted_amount: 1900,
+      due_date: "2027-06-30",
+      private_notes: `${MARKER}\nintern`,
+    });
+    expect(notes).toEqual(["Projekt angelegt: ID neu1"]);
+  });
+
+  it("weist ohne Stundensatz auf den Standardsatz hin", async () => {
+    const r = await call("projekt_anlegen", { kunde_id: "c1", name: "Ohne Satz" });
+    expect(calls[0]!.body).toEqual({ client_id: "c1", name: "Ohne Satz", private_notes: MARKER });
+    expect(r.text).toContain("Standardsatz von Kunde oder Firma");
+  });
+
+  it("sendet beim Ändern nur die angegebenen Felder, ohne Markierung", async () => {
+    const r = await call("projekt_aendern", { projekt_id: "p1", budget_stunden: 50 });
+    expect(calls.find((x) => x.method === "PUT")!.body).toEqual({ budgeted_hours: 50 });
+    expect(r.text).not.toContain("Aufgaben mit eigenem Satz behalten ihn");
+    expect(notes).toEqual(["Projekt geändert: ID p1"]);
+  });
+
+  it("sagt, für welche Aufgaben ein neuer Satz gilt", async () => {
+    const r = await call("projekt_aendern", { projekt_id: "p1", stundensatz: 100 });
+    expect(r.text).toContain("Aufgaben mit eigenem Satz behalten ihn");
+  });
+
+  it("behält eine vorhandene Markierung und fügt keine neue hinzu", async () => {
+    await call("projekt_aendern", { projekt_id: "p2", private_notiz: "neu" });
+    await call("projekt_aendern", { projekt_id: "p1", private_notiz: "neu" });
+    const puts = calls.filter((x) => x.method === "PUT").map((x) => x.body);
+    expect(puts).toEqual([{ private_notes: `${MARKER}\nneu` }, { private_notes: "neu" }]);
+  });
+
+  it("ändert nichts ohne Angaben, bei archivierten Projekten und bei falschen Eingaben", async () => {
+    expect((await call("projekt_aendern", { projekt_id: "p1" })).text).toMatch(/Keine Änderung/);
+    expect((await call("projekt_aendern", { projekt_id: "alt1", name: "Neu" })).text).toMatch(/archiviert oder gelöscht/);
+    expect((await call("projekt_aendern", { projekt_id: "../users", name: "Neu" })).isError).toBe(true);
+    expect((await call("projekt_anlegen", { kunde_id: "c1", name: " " })).isError).toBe(true);
+    expect(calls.some((x) => x.method !== "GET")).toBe(false);
+    expect(notes).toEqual([]);
+  });
+});

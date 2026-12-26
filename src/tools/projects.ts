@@ -1,14 +1,44 @@
-// Werkzeuge für Projekte: auflisten und anzeigen.
+// Werkzeuge für Projekte: auflisten, anzeigen, anlegen und ändern. Nie löschen oder archivieren.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { NinjaClient } from "../ninja.js";
+import type { Notifier } from "../notify.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+const UPDATE = { ...WRITE, idempotentHint: true } as const;
 const id = z.string().regex(/^[A-Za-z0-9]{1,32}$/, "ID aus Invoice Ninja");
 
 const NO_RATE = "kein eigener Satz, es gilt der Standardsatz von Kunde oder Firma";
+const RATE_CHANGED = "Der neue Stundensatz gilt für neue Aufgaben und für vorhandene ohne eigenen Satz. Aufgaben mit eigenem Satz behalten ihn.";
+
+const fields = {
+  stundensatz: z.number().min(0).max(10_000).optional().describe("Netto oder brutto wie in den Firmeneinstellungen. 0 = Standardsatz von Kunde oder Firma"),
+  budget_stunden: z.number().min(0).max(100_000).optional().describe("Budget in Stunden, 0 = kein Budget"),
+  budget_betrag: z.number().min(0).max(10_000_000).optional().describe("Budget als Betrag, 0 = kein Budget"),
+  faellig: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum als JJJJ-MM-TT").optional(),
+  oeffentliche_notiz: z.string().max(5000).optional(),
+  private_notiz: z.string().max(5000).optional().describe("nur intern"),
+};
+const name = z.string().trim().min(1).max(200);
+
+type Fields = { [K in keyof typeof fields]?: z.infer<(typeof fields)[K]> } & { name?: string };
+
+/** Nur angegebene Felder, damit Invoice Ninja die übrigen unverändert lässt. */
+function projectBody(a: Fields): Record<string, unknown> {
+  const all = {
+    name: a.name,
+    task_rate: a.stundensatz,
+    budgeted_hours: a.budget_stunden,
+    budgeted_amount: a.budget_betrag,
+    due_date: a.faellig,
+    public_notes: a.oeffentliche_notiz,
+    private_notes: a.private_notiz,
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+}
 
 function summary(p: Ninja) {
   const rate = Number(p.task_rate ?? 0);
@@ -35,7 +65,7 @@ function detail(p: Ninja) {
   };
 }
 
-export function registerProjectTools(server: McpServer, ninja: NinjaClient) {
+export function registerProjectTools(server: McpServer, ninja: NinjaClient, notify: Notifier, marker: string) {
   server.registerTool(
     "projekte_auflisten",
     {
@@ -78,6 +108,51 @@ export function registerProjectTools(server: McpServer, ninja: NinjaClient) {
     async ({ projekt_id }) => {
       const r = await ninja.get<{ data: Ninja }>(`/projects/${projekt_id}`, { include: "client" });
       return f.result({ projekt: detail(r.data) });
+    },
+  );
+
+  server.registerTool(
+    "projekt_anlegen",
+    {
+      title: "Projekt anlegen",
+      description: "Legt ein Projekt für einen vorhandenen Kunden an. Vorher mit projekte_auflisten prüfen, ob es das Projekt schon gibt.",
+      inputSchema: { kunde_id: id, name, ...fields },
+      annotations: WRITE,
+    },
+    async ({ kunde_id, ...a }) => {
+      const r = await ninja.post<{ data: Ninja }>("/projects", {
+        client_id: kunde_id,
+        ...projectBody(a),
+        private_notes: a.private_notiz ? `${marker}\n${a.private_notiz}` : marker,
+      });
+      await notify(`Projekt angelegt: ID ${r.data.id}`);
+      return f.result({ angelegt: detail(r.data) });
+    },
+  );
+
+  server.registerTool(
+    "projekt_aendern",
+    {
+      title: "Projekt ändern",
+      description: "Ändert die angegebenen Felder eines aktiven Projekts, alle anderen bleiben. Der Kunde lässt sich nicht ändern.",
+      inputSchema: { projekt_id: id, name: name.optional(), ...fields },
+      annotations: UPDATE,
+    },
+    async ({ projekt_id, ...a }) => {
+      const body = projectBody(a);
+      if (Object.keys(body).length === 0) return f.errorResult("Keine Änderung angegeben.");
+      const cur = (await ninja.get<{ data: Ninja }>(`/projects/${projekt_id}`)).data;
+      if (cur.is_deleted || cur.archived_at) {
+        return f.errorResult(`Projekt ${projekt_id} ist archiviert oder gelöscht und wird nicht geändert.`);
+      }
+      // Die Markierung sagt, wer das Projekt angelegt hat. Sie bleibt, kommt beim Ändern aber nie dazu.
+      if (a.private_notiz !== undefined && String(cur.private_notes ?? "").includes(marker) && !a.private_notiz.includes(marker)) {
+        body.private_notes = a.private_notiz ? `${marker}\n${a.private_notiz}` : marker;
+      }
+      const r = await ninja.put<{ data: Ninja }>(`/projects/${projekt_id}`, body);
+      await notify(`Projekt geändert: ID ${projekt_id}`);
+      const rateChanged = a.stundensatz !== undefined && a.stundensatz !== Number(cur.task_rate ?? 0);
+      return f.result({ geaendert: detail(r.data), hinweis: rateChanged ? RATE_CHANGED : undefined });
     },
   );
 }
