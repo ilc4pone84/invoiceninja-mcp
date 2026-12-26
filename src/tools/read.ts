@@ -5,9 +5,9 @@ import type { ListResponse, NinjaClient } from "../ninja.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 
-const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+export const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum als JJJJ-MM-TT");
-const id = z.string().regex(/^[A-Za-z0-9]{1,32}$/, "ID aus Invoice Ninja");
+export const id = z.string().regex(/^[A-Za-z0-9]{1,32}$/, "ID aus Invoice Ninja");
 const page = {
   seite: z.number().int().min(1).default(1).describe("Seite, beginnt bei 1"),
   pro_seite: z.number().int().min(1).max(100).default(25).describe("Einträge je Seite"),

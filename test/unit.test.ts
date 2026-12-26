@@ -13,6 +13,7 @@ describe("NinjaClient.assertAllowed", () => {
     ["POST", "/invoices"],
     ["POST", "/expenses"],
     ["PUT", "/quotes/Xy12"],
+    ["GET", "/tasks/Ab12?include=client,project,status,invoice"],
   ];
   const blocked: Array<[string, string]> = [
     ["DELETE", "/invoices/abc"],
@@ -27,6 +28,11 @@ describe("NinjaClient.assertAllowed", () => {
     ["GET", "/users"],
     ["GET", "/tokens"],
     ["GET", "/invoices/../users"],
+    ["POST", "/tasks"],
+    ["PUT", "/tasks/Ab12"],
+    ["DELETE", "/tasks/Ab12"],
+    ["POST", "/tasks/bulk"],
+    ["GET", "/tasks/Ab12/edit"],
   ];
   it.each(ok)("erlaubt %s %s", (m, p) => {
     expect(() => NinjaClient.assertAllowed(m as "GET", p)).not.toThrow();
@@ -86,6 +92,12 @@ describe("loadConfig", () => {
   it("AUTH_MODE=none nur mit ausdrücklicher Zustimmung", () => {
     expect(() => loadConfig({ ...base, AUTH_MODE: "none" })).toThrow(/ALLOW_INSECURE_NO_AUTH/);
     expect(loadConfig({ ...base, AUTH_MODE: "none", ALLOW_INSECURE_NO_AUTH: "1" }).ninjaUrl).toBe("http://invoiceninja-web");
+  });
+  it("prüft die Zeitzone beim Start", () => {
+    const local = { ...base, AUTH_MODE: "none", ALLOW_INSECURE_NO_AUTH: "1" };
+    expect(loadConfig(local).timezone).toBe("Europe/Berlin");
+    expect(loadConfig({ ...local, TIMEZONE: "America/New_York" }).timezone).toBe("America/New_York");
+    expect(() => loadConfig({ ...local, TIMEZONE: "Europa/Berlin" })).toThrow(/TIMEZONE/);
   });
   it("liest erlaubte Adressen klein und ntfy-Thema", () => {
     const c = loadConfig({
