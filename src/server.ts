@@ -6,6 +6,7 @@ import { AuthError, type Authenticator } from "./auth.js";
 import type { Config } from "./config.js";
 import { NinjaClient, NinjaError } from "./ninja.js";
 import { log, type Notifier } from "./notify.js";
+import { registerProjectTools } from "./tools/projects.js";
 import { registerReadTools } from "./tools/read.js";
 import { registerWriteTools } from "./tools/write.js";
 
@@ -39,6 +40,7 @@ export function buildMcpServer(ninja: NinjaClient, notify: Notifier, cfg: Pick<C
     });
   registerReadTools(server, ninja);
   registerWriteTools(server, ninja, notify, cfg.draftMarker);
+  registerProjectTools(server, ninja);
   return server;
 }
 

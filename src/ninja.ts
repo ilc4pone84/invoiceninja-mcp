@@ -19,6 +19,7 @@ const ID = "[A-Za-z0-9]{1,32}";
 const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^\/ping$/],
   ["GET", new RegExp(`^/(clients|invoices|quotes|payments|expenses|vendors|expense_categories|products)(/${ID})?$`)],
+  ["GET", new RegExp(`^/projects(/${ID})?$`)],
   ["POST", /^\/(clients|invoices|quotes|expenses)$/],
   ["PUT", new RegExp(`^/(invoices|quotes)/${ID}$`)],
 ];
