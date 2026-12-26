@@ -155,6 +155,16 @@ describe("summarize", () => {
     expect(s.unreadable.map((t) => t.id)).toEqual(["kaputt"]);
   });
 
+  it("meldet Aufgaben ohne Projekt nur mit Stunden im Zeitraum", () => {
+    const s = summarize([task([at("2026-11-10T08:00:00Z", 3)], { project_id: "" })], december);
+    expect(s.noProject).toEqual({ tasks: 0, seconds: 0 });
+  });
+
+  it("behält ein Projekt mit ausschließlich nicht abrechenbaren Stunden", () => {
+    const s = summarize([task([at("2026-12-10T08:00:00Z", 2, false)])], december);
+    expect(s.projects.map((p) => [p.project.id, p.nonBillable])).toEqual([["p1", 2 * H]]);
+  });
+
   it("nennt laufende Timer und lässt Projekte ohne Stunden im Zeitraum weg", () => {
     const start = ts("2026-12-15T10:00:00Z");
     const tasks = [task([[start, 0]]), task([at("2026-11-10T08:00:00Z", 1)], { project_id: "p2" })];

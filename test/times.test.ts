@@ -26,11 +26,13 @@ const tasks: Record<string, Row> = {
   // is_running fehlt, wenn die Aufgabe mit start=true angelegt wurde
   t2: task("t2", { description: "Läuft", time_log: log([ts("2026-12-15T11:00:00Z"), 0]) }),
   t3: task("t3", { description: "Kaputt", time_log: "[[1," }),
+  t5: task("t5", { archived_at: ts("2026-12-12T08:00:00Z"), is_deleted: true, invoice_id: "r1", invoice: { id: "r1", status_id: "5" }, time_log: "" }),
 };
 
 const statuses = [
   { id: "s1", name: "In Arbeit" },
   { id: "s2", name: "Fertig" },
+  { id: "s3", name: "fertig " },
 ];
 // Je Eintrag eine Antwortseite von GET /tasks
 let pages: Row[][] = [];
@@ -55,17 +57,22 @@ const fakeNinja = (async (u: string, init: RequestInit) => {
 }) as typeof fetch;
 
 let base: string;
-let close: () => void;
+const closers: Array<() => void> = [];
 
-beforeAll(async () => {
-  const cfg = loadConfig({ INVOICENINJA_URL: "http://ninja", INVOICENINJA_API_TOKEN: "t", AUTH_MODE: "none", ALLOW_INSECURE_NO_AUTH: "1" });
+/** Startet einen Server und gibt seine Adresse zurück. */
+async function serve(env: Record<string, string> = {}) {
+  const cfg = loadConfig({ ...env, INVOICENINJA_URL: "http://ninja", INVOICENINJA_API_TOKEN: "t", AUTH_MODE: "none", ALLOW_INSECURE_NO_AUTH: "1" });
   const ninja = new NinjaClient({ baseUrl: cfg.ninjaUrl, token: "t", fetchImpl: fakeNinja });
   const http = createHttpServer(cfg, ninja, async (m) => void notes.push(m), async () => ({ email: "test" }));
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
-  base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
-  close = () => http.close();
+  closers.push(() => http.close());
+  return `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+}
+
+beforeAll(async () => {
+  base = await serve();
 });
-afterAll(() => close());
+afterAll(() => closers.forEach((close) => close()));
 beforeEach(() => {
   calls = [];
   notes = [];
@@ -79,9 +86,9 @@ afterEach(() => {
   expect(notes).toEqual([]);
 });
 
-async function call(name: string, args: Row) {
+async function call(name: string, args: Row, server = base) {
   const c = new Client({ name: "test", version: "1" });
-  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${server}/mcp`)));
   const r = await c.callTool({ name, arguments: args });
   await c.close();
   const text = (r.content as Array<{ text: string }>)[0]!.text;
@@ -126,6 +133,16 @@ describe("aufgabe_anzeigen", () => {
     expect(aufgabe).toMatchObject({ beschreibung: "Kaputt", zeiten_fehler: "Zeitdaten unlesbar", eintraege: [] });
     expect(aufgabe).not.toHaveProperty("stunden_abrechenbar");
   });
+
+  it("nennt Rechnung, Hinweis zum Stand, Archivierung und Löschung", async () => {
+    const { aufgabe } = (await call("aufgabe_anzeigen", { aufgabe_id: "t5" })).data;
+    expect(aufgabe).toMatchObject({ stand: "offen", stand_hinweis: "Die Rechnung ist storniert.", rechnung_id: "r1", archiviert: true, geloescht: true });
+  });
+
+  it("rechnet Ortszeiten in der eingestellten Zeitzone", async () => {
+    const r = await call("aufgabe_anzeigen", { aufgabe_id: "t2" }, await serve({ TIMEZONE: "America/New_York" }));
+    expect(r.data).toMatchObject({ zeitzone: "America/New_York", aufgabe: { laeuft_seit: "2026-12-15T06:00:00-05:00" } });
+  });
 });
 
 describe("aufgaben_auflisten", () => {
@@ -151,6 +168,11 @@ describe("aufgaben_auflisten", () => {
     expect(r.data.hinweise).toEqual(["Mit Aufgabenstatus erscheinen nur Aufgaben ohne Rechnung."]);
   });
 
+  it("fragt bei doppeltem Statusnamen nach allen IDs", async () => {
+    await call("aufgaben_auflisten", { status: "Fertig" });
+    expect(query().task_status).toBe("s2,s3");
+  });
+
   it("nennt bei unbekanntem Status die vorhandenen", async () => {
     const r = await call("aufgaben_auflisten", { status: "Erledigt" });
     expect(r.isError).toBe(true);
@@ -173,6 +195,20 @@ describe("aufgaben_auflisten", () => {
     expect(r.data.seiten).toEqual({ gesamt: 2, seite: 2, seiten: 2 });
     expect(r.data.hinweise).toEqual(["Zeiten unlesbar, Timer nicht geprüft: T3 (t3)"]);
   });
+
+  it("lädt laufende Timer in eindeutiger Reihenfolge und zeigt die neuesten zuerst", async () => {
+    const running = (id: string, first: string) => task(id, { time_log: log([ts(first), ts(first) + 60], [ts("2026-12-15T11:00:00Z"), 0]) });
+    pages = [[running("mittel", "2026-12-05T08:00:00Z"), running("alt", "2026-12-01T08:00:00Z")], [running("neu", "2026-12-09T08:00:00Z")]];
+    const r = await call("aufgaben_auflisten", { stand: "laeuft" });
+    expect(calls.map((x) => x.url.searchParams.get("sort"))).toEqual(["id|desc", "id|desc"]);
+    expect(r.data.aufgaben.map((t: Row) => t.id)).toEqual(["neu", "mittel", "alt"]);
+  });
+
+  it("weist auf eine unvollständige Liste laufender Timer hin", async () => {
+    pages = [Array.from({ length: 5000 }, () => tasks.t1!)];
+    const r = await call("aufgaben_auflisten", { stand: "laeuft" });
+    expect(r.data.hinweise).toEqual(["Mehr als 5000 Aufgaben, Liste unvollständig"]);
+  });
 });
 
 describe("stunden_auswerten", () => {
@@ -183,7 +219,7 @@ describe("stunden_auswerten", () => {
     const r = await call("stunden_auswerten", { ...december, projekt_id: "p1", kunde_id: "c1" });
     const queries = calls.map((x) => Object.fromEntries(x.url.searchParams));
     expect(queries.map((q) => q.page)).toEqual(["1", "2"]);
-    expect(queries[0]).toMatchObject({ project_tasks: "p1", client_id: "c1", status: "active,archived", include: "client,project,status,invoice" });
+    expect(queries[0]).toMatchObject({ project_tasks: "p1", client_id: "c1", status: "active,archived", include: "client,project,status,invoice", sort: "id|asc" });
     expect(r.data.zeitzone).toBe("Europe/Berlin");
     expect(r.data.projekte).toHaveLength(1);
     expect(r.data.projekte[0]).toMatchObject({
@@ -241,6 +277,31 @@ describe("stunden_auswerten", () => {
     expect(r.data.projekte[0]).not.toHaveProperty("stunden_ohne_satz");
     expect(r.data.projekte[0].kontingent.betrag).not.toHaveProperty("hinweis");
     expect(r.data["beträge"]).toContain("nicht aus der Rechnung");
+  });
+
+  it("trennt Stunden und Beträge nach Abrechnungsstand", async () => {
+    const day = ts("2026-12-10T08:00:00Z");
+    const billed = (id: string, h: number, invoice?: Row) => task(id, { invoice_id: "r1", invoice, time_log: log([day, day + h * 3600]) });
+    pages = [[tasks.t1!, billed("entwurf", 3, { id: "r1", status_id: "1" }), billed("bezahlt", 4, { id: "r1", status_id: "4" }), billed("blind", 5)]];
+    const { data } = await call("stunden_auswerten", december);
+    for (const t of [data.projekte[0], data.gesamt]) {
+      expect(t).toMatchObject({
+        offen: { stunden: 2, betrag: 180 },
+        im_entwurf: { stunden: 3, betrag: 270 },
+        abgerechnet: { stunden: 4, betrag: 360 },
+        stand_unbekannt: { stunden: 5, betrag: 450 },
+        gesamt: 14.5,
+      });
+    }
+  });
+
+  it("nennt bei teils fehlendem Satz den Betrag der Stunden mit Satz", async () => {
+    const day = ts("2026-12-10T08:00:00Z");
+    const mixed = (id: string, h: number, rate: number) => task(id, { rate, project: { ...project, task_rate: 0 }, time_log: log([day, day + h * 3600]) });
+    pages = [[mixed("mit", 2, 100), mixed("ohne", 1, 0)]];
+    const [p] = (await call("stunden_auswerten", december)).data.projekte;
+    expect(p.offen).toEqual({ stunden: 3, betrag: 200 });
+    expect(p.stunden_ohne_satz).toEqual({ stunden: 1, betrag: "Standardsatz, nicht berechnet" });
   });
 
   it("rechnet ohne Satz keinen Betrag und nennt den Vergleich unvollständig", async () => {

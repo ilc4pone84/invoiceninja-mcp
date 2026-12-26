@@ -144,20 +144,24 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
         });
       }
 
-      const { items, truncated } = await ninja.getAll<Ninja>("/tasks", query);
+      // Über mehrere Seiten braucht es eine eindeutige Reihenfolge. Das Datum ist keine, deshalb danach selbst nach dem ersten Eintrag sortieren.
+      const { items, truncated } = await ninja.getAll<Ninja>("/tasks", { ...query, sort: "id|desc" });
       const unreadable: Ninja[] = [];
-      const hits = items.filter((t) => {
-        try {
-          return parseLog(t.time_log).some((e) => e.end === null);
-        } catch {
-          unreadable.push(t);
-          return false;
-        }
-      });
+      const hits = items
+        .flatMap((task) => {
+          try {
+            const entries = parseLog(task.time_log);
+            return entries.some((e) => e.end === null) ? [{ task, start: entries[0]!.start }] : [];
+          } catch {
+            unreadable.push(task);
+            return [];
+          }
+        })
+        .sort((a, b) => b.start - a.start);
       if (unreadable.length) hinweise.push(`Zeiten unlesbar, Timer nicht geprüft: ${names(unreadable)}`);
       if (truncated) hinweise.push("Mehr als 5000 Aufgaben, Liste unvollständig");
       return f.result({
-        aufgaben: hits.slice((seite - 1) * pro_seite, seite * pro_seite).map((t) => summary(t, zone, now)),
+        aufgaben: hits.slice((seite - 1) * pro_seite, seite * pro_seite).map((x) => summary(x.task, zone, now)),
         seiten: { gesamt: hits.length, seite, seiten: Math.max(1, Math.ceil(hits.length / pro_seite)) },
         zeitzone: zone,
         hinweise: hinweise.length ? hinweise : undefined,
