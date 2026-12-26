@@ -8,12 +8,12 @@ import type { Ninja } from "./format.js";
 export const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum als JJJJ-MM-TT");
 export const id = z.string().regex(/^[A-Za-z0-9]{1,32}$/, "ID aus Invoice Ninja");
-const page = {
+export const page = {
   seite: z.number().int().min(1).default(1).describe("Seite, beginnt bei 1"),
   pro_seite: z.number().int().min(1).max(100).default(25).describe("Einträge je Seite"),
 };
 
-function paging<T>(res: ListResponse<T>) {
+export function paging<T>(res: ListResponse<T>) {
   const p = res.meta?.pagination;
   return p ? { gesamt: p.total, seite: p.current_page, seiten: p.total_pages } : undefined;
 }

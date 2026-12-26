@@ -28,6 +28,12 @@ const tasks: Record<string, Row> = {
   t3: task("t3", { description: "Kaputt", time_log: "[[1," }),
 };
 
+const statuses = [
+  { id: "s1", name: "In Arbeit" },
+  { id: "s2", name: "Fertig" },
+];
+// Je Eintrag eine Antwortseite von GET /tasks
+let pages: Row[][] = [];
 let calls: Array<{ method: string; url: URL }> = [];
 let notes: string[] = [];
 
@@ -36,6 +42,13 @@ const fakeNinja = (async (u: string, init: RequestInit) => {
   calls.push({ method: init.method ?? "GET", url });
   const path = url.pathname.replace("/api/v1", "");
   const ok = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+  const list = (data: Row[], page: number, total_pages: number) =>
+    ok({ data, meta: { pagination: { total: 40, count: data.length, per_page: 25, current_page: page, total_pages } } });
+  if (path === "/task_statuses") return list(statuses, 1, 1);
+  if (path === "/tasks") {
+    const page = Number(url.searchParams.get("page"));
+    return list(pages[page - 1] ?? [], page, pages.length);
+  }
   const m = path.match(/^\/tasks\/(\w+)$/);
   if (m && tasks[m[1]!]) return ok({ data: tasks[m[1]!] });
   return new Response(JSON.stringify({ message: "nope" }), { status: 404 });
@@ -56,6 +69,7 @@ afterAll(() => close());
 beforeEach(() => {
   calls = [];
   notes = [];
+  pages = [[tasks.t1!, tasks.t2!, tasks.t3!]];
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
 });
 afterEach(() => {
@@ -111,5 +125,52 @@ describe("aufgabe_anzeigen", () => {
     const { aufgabe } = (await call("aufgabe_anzeigen", { aufgabe_id: "t3" })).data;
     expect(aufgabe).toMatchObject({ beschreibung: "Kaputt", zeiten_fehler: "Zeitdaten unlesbar", eintraege: [] });
     expect(aufgabe).not.toHaveProperty("stunden_abrechenbar");
+  });
+});
+
+describe("aufgaben_auflisten", () => {
+  const query = () => Object.fromEntries(calls.find((x) => x.url.pathname === "/api/v1/tasks")!.url.searchParams);
+
+  it("listet standardmäßig aktive Aufgaben ohne Rechnung", async () => {
+    const r = await call("aufgaben_auflisten", {});
+    expect(query()).toEqual({ client_status: "uninvoiced", status: "active", include: "client,project,status,invoice", sort: "date|desc", page: "1", per_page: "25" });
+    expect(r.data.aufgaben.map((t: Row) => t.id)).toEqual(["t1", "t2", "t3"]);
+    expect(r.data.aufgaben[0]).not.toHaveProperty("eintraege");
+    expect(r.data.seiten).toEqual({ gesamt: 40, seite: 1, seiten: 1 });
+    expect(r.data).not.toHaveProperty("hinweise");
+  });
+
+  it("übersetzt Filter und Seite", async () => {
+    await call("aufgaben_auflisten", { projekt_id: "p1", kunde_id: "c1", stand: "mit_rechnung", suche: "0042", seite: 2, pro_seite: 10 });
+    expect(query()).toMatchObject({ project_tasks: "p1", client_id: "c1", client_status: "invoiced", filter: "0042", page: "2", per_page: "10" });
+  });
+
+  it("löst den Status nach Name auf, ohne Groß- und Kleinschreibung", async () => {
+    const r = await call("aufgaben_auflisten", { status: "in arbeit", stand: "alle" });
+    expect(query()).toMatchObject({ task_status: "s1", client_status: "all" });
+    expect(r.data.hinweise).toEqual(["Mit Aufgabenstatus erscheinen nur Aufgaben ohne Rechnung."]);
+  });
+
+  it("nennt bei unbekanntem Status die vorhandenen", async () => {
+    const r = await call("aufgaben_auflisten", { status: "Erledigt" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("In Arbeit, Fertig");
+    expect(calls.some((x) => x.url.pathname === "/api/v1/tasks")).toBe(false);
+  });
+
+  it("lehnt Status zusammen mit mit_rechnung ab", async () => {
+    const r = await call("aufgaben_auflisten", { status: "Fertig", stand: "mit_rechnung" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/nur Aufgaben ohne Rechnung/);
+    expect(calls).toEqual([]);
+  });
+
+  it("findet laufende Timer auf allen Seiten trotz is_running = false und blättert selbst", async () => {
+    pages = [[tasks.t1!, tasks.t2!], [tasks.t3!, { ...tasks.t2!, id: "t4" }]];
+    const r = await call("aufgaben_auflisten", { stand: "laeuft", seite: 2, pro_seite: 1 });
+    expect(query()).not.toHaveProperty("client_status");
+    expect(r.data.aufgaben.map((t: Row) => t.id)).toEqual(["t4"]);
+    expect(r.data.seiten).toEqual({ gesamt: 2, seite: 2, seiten: 2 });
+    expect(r.data.hinweise).toEqual(["Zeiten unlesbar, Timer nicht geprüft: T3 (t3)"]);
   });
 });

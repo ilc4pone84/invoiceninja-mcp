@@ -14,6 +14,8 @@ describe("NinjaClient.assertAllowed", () => {
     ["POST", "/expenses"],
     ["PUT", "/quotes/Xy12"],
     ["GET", "/tasks/Ab12?include=client,project,status,invoice"],
+    ["GET", "/tasks?client_status=uninvoiced"],
+    ["GET", "/task_statuses"],
   ];
   const blocked: Array<[string, string]> = [
     ["DELETE", "/invoices/abc"],
@@ -33,6 +35,8 @@ describe("NinjaClient.assertAllowed", () => {
     ["DELETE", "/tasks/Ab12"],
     ["POST", "/tasks/bulk"],
     ["GET", "/tasks/Ab12/edit"],
+    ["GET", "/task_statuses/Ab12"],
+    ["POST", "/task_statuses"],
   ];
   it.each(ok)("erlaubt %s %s", (m, p) => {
     expect(() => NinjaClient.assertAllowed(m as "GET", p)).not.toThrow();
