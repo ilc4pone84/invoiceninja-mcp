@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clip, dayEnd, dayStart, parseLog, parseLogForChange, rateOf, seconds, standOf, summarize, toLocal } from "../src/timelog.js";
+import { billingType, clip, dayEnd, dayStart, parseLog, parseLogForChange, rateOf, seconds, standOf, summarize, toLocal } from "../src/timelog.js";
 
 const BERLIN = "Europe/Berlin";
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -209,6 +209,26 @@ describe("summarize", () => {
     );
     expect(s.projects[0]!.billable.offen.seconds).toBe(2 * H);
     expect(s.projects[0]!.sinceStart).toEqual({ seconds: 6 * H, amount: 600, unrated: 0 });
+  });
+});
+
+describe("Festpreis", () => {
+  it("erkennt nur die zwei Werte", () => {
+    expect(billingType({ custom_value1: "Time & Material" })).toBe("Time & Material");
+    expect(billingType({ custom_value1: "Festpreis" })).toBe("Festpreis");
+    for (const p of [{ custom_value1: "" }, { custom_value1: "festpreis" }, {}, undefined]) expect(billingType(p)).toBeUndefined();
+  });
+
+  it("zählt Stunden ohne gültige Rechnung getrennt statt als offen, das Budget zählt sie mit", () => {
+    const day = ts("2026-12-10T08:00:00Z");
+    const task = (hours: number, extra = {}) => ({
+      id: "t", project_id: "p1", project: { custom_value1: "Festpreis", task_rate: 100 }, invoice_id: "", time_log: [[day, day + hours * 3600]], ...extra,
+    });
+    const billed = (status_id: string) => ({ invoice_id: "r1", invoice: { id: "r1", status_id } });
+    const s = summarize([task(1), task(2, billed("4")), task(4, billed("5"))], { from: day, to: day + 86_400, now: day + 86_400 });
+    expect(s.total.billable).toMatchObject({ offen: { seconds: 0 }, festpreis: { seconds: 5 * 3600, amount: 500 }, abgerechnet: { seconds: 2 * 3600 } });
+    expect(s.released.tasks).toBe(0);
+    expect(s.projects[0]!.sinceStart.seconds).toBe(7 * 3600);
   });
 });
 

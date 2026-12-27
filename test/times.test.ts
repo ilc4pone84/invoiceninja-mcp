@@ -323,6 +323,14 @@ describe("stunden_auswerten", () => {
     }
   });
 
+  it("weist Stunden aus Festpreisprojekten getrennt aus", async () => {
+    pages = [[tasks.t1!, { ...tasks.t1!, id: "fest", project_id: "p2", project: { ...project, id: "p2", name: "Shop", custom_value1: "Festpreis" } }]];
+    const { data } = await call("stunden_auswerten", december);
+    expect(data.projekte[0]).not.toHaveProperty("festpreis");
+    expect(data.projekte[1]).toMatchObject({ projekt: "Shop", offen: { stunden: 0 }, festpreis: { stunden: 2, betrag: 180 } });
+    expect(data.gesamt).toMatchObject({ offen: { stunden: 2 }, festpreis: { stunden: 2 }, gesamt: 5 });
+  });
+
   it("nennt bei teils fehlendem Satz den Betrag und die Stunden, die darin fehlen", async () => {
     const day = ts("2026-12-10T08:00:00Z");
     const mixed = (id: string, h: number, rate: number) => task(id, { rate, project: { ...project, task_rate: 0 }, time_log: log([day, day + h * 3600]) });

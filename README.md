@@ -29,7 +29,9 @@ Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entw
 
 `timer_stoppen` beendet den laufenden Timer jetzt oder zur angegebenen Ortszeit `ende`. Ab 10 Stunden ist `ende` Pflicht, damit ein vergessener Timer nicht in der Abrechnung landet. Beginnt in derselben Aufgabe vor dem Ende schon ein anderer Eintrag, nennt der Fehler dessen Beginn als spätestes `ende`. Laufen mehrere oder ist die Suche unvollständig, braucht es `aufgabe_id`. Auf Überschneidungen weist das Ergebnis hin wie beim Nachtragen. Lassen sich die Aufgaben nicht laden, stoppt es nur mit `aufgabe_id`, und das Ergebnis nennt die fehlende Prüfung.
 
-Beträge in `stunden_auswerten` sind berechnet (Stunden mal Satz von Aufgabe oder Projekt) und nicht aus der Rechnung gelesen. Hat beides keinen Satz, gilt in Invoice Ninja der Standardsatz, den der Server nicht kennt. Die Ausgabe weist diese Stunden getrennt aus.
+Jedes Projekt braucht eine Abrechnungsart, `Time & Material` oder `Festpreis`. Sie steht in `custom_value1` des Projekts. In Invoice Ninja gehört dazu einmalig das erste eigene Feld für Projekte: Name `Abrechnungsart`, Typ Auswahlliste, Werte `Time & Material,Festpreis`.
+
+Beträge in `stunden_auswerten` sind berechnet (Stunden mal Satz von Aufgabe oder Projekt) und nicht aus der Rechnung gelesen. Stunden aus Festpreisprojekten stehen unter `festpreis` und nicht unter `offen`. Hat beides keinen Satz, gilt in Invoice Ninja der Standardsatz, den der Server nicht kennt. Die Ausgabe weist diese Stunden getrennt aus.
 
 ## Anmeldung
 

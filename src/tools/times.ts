@@ -104,6 +104,7 @@ function totals(t: Totals) {
     offen: sum(t.billable.offen),
     im_entwurf: sum(t.billable["im Entwurf"]),
     abgerechnet: sum(t.billable.abgerechnet),
+    festpreis: t.billable.festpreis.seconds ? sum(t.billable.festpreis) : undefined,
     stand_unbekannt: t.billable.unbekannt.seconds ? sum(t.billable.unbekannt) : undefined,
     nicht_abrechenbar: hours(t.nonBillable),
     gesamt: hours(billable.reduce((a, x) => a + x.seconds, t.nonBillable)),
@@ -222,7 +223,7 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
     {
       title: "Stunden auswerten",
       description:
-        "Stunden und Beträge je Projekt in einem Zeitraum: offen, im Entwurf, abgerechnet und nicht abrechenbar, dazu das Kontingent seit Projektbeginn. Einträge über den Rand zählen anteilig, laufende Timer bis jetzt, archivierte Aufgaben zählen mit.",
+        "Stunden und Beträge je Projekt in einem Zeitraum: offen, im Entwurf, abgerechnet und nicht abrechenbar, Stunden aus Festpreisprojekten getrennt unter 'festpreis', dazu das Kontingent seit Projektbeginn. Einträge über den Rand zählen anteilig, laufende Timer bis jetzt, archivierte Aufgaben zählen mit.",
       inputSchema: { von: date, bis: date.describe("letzter Tag, zählt ganz mit"), projekt_id: id.optional(), kunde_id: id.optional() },
       annotations: READ,
     },

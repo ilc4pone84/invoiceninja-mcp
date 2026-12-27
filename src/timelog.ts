@@ -84,6 +84,14 @@ export function toLocal(ts: number, zone: string): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}${offset}`;
 }
 
+export const BILLING_TYPES = ["Time & Material", "Festpreis"] as const;
+export type BillingType = (typeof BILLING_TYPES)[number];
+
+/** Abrechnungsart aus dem eigenen Feld 1 des Projekts. Fehlt sie oder ist der Wert unbekannt, undefined. */
+export function billingType(project: Ninja | undefined): BillingType | undefined {
+  return BILLING_TYPES.find((t) => t === project?.custom_value1);
+}
+
 export type Stand = "offen" | "im Entwurf" | "abgerechnet" | "unbekannt";
 
 /** Abrechnungsstand einer Aufgabe. Braucht include=invoice. */
@@ -146,8 +154,8 @@ export interface Sum {
 }
 
 export interface Totals {
-  /** abrechenbar, je Stand */
-  billable: Record<Stand, Sum>;
+  /** abrechenbar, je Stand. festpreis = ohne gültige Rechnung in einem Festpreisprojekt, zählt nicht als offen */
+  billable: Record<Stand | "festpreis", Sum>;
   nonBillable: number;
 }
 
@@ -172,7 +180,7 @@ export interface Summary {
 
 const emptySum = (): Sum => ({ seconds: 0, amount: 0, unrated: 0 });
 const emptyTotals = (): Totals => ({
-  billable: { offen: emptySum(), "im Entwurf": emptySum(), abgerechnet: emptySum(), unbekannt: emptySum() },
+  billable: { offen: emptySum(), "im Entwurf": emptySum(), abgerechnet: emptySum(), unbekannt: emptySum(), festpreis: emptySum() },
   nonBillable: 0,
 });
 
@@ -212,16 +220,17 @@ export function summarize(tasks: Ninja[], { from, to, now }: { from: number; to:
     for (const e of entries) if (e.billable) add(p.sinceStart, seconds(e, now), rate);
 
     const { stand } = standOf(task);
+    const bucket = stand === "offen" && billingType(task.project as Ninja | undefined) === "Festpreis" ? "festpreis" : stand;
     let billable = 0;
     for (const { entry, sec } of inPeriod) {
       if (entry.end === null) p.running.push({ task, since: entry.start });
       for (const t of [p, out.total]) {
-        if (entry.billable) add(t.billable[stand], sec, rate);
+        if (entry.billable) add(t.billable[bucket], sec, rate);
         else t.nonBillable += sec;
       }
       if (entry.billable) billable += sec;
     }
-    const special = stand === "unbekannt" ? out.unknown : stand === "offen" && task.invoice_id ? out.released : undefined;
+    const special = bucket === "unbekannt" ? out.unknown : bucket === "offen" && task.invoice_id ? out.released : undefined;
     if (special && billable > 0) {
       special.tasks++;
       special.seconds += billable;
