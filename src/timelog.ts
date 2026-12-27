@@ -91,7 +91,7 @@ export function dayStart(day: string, zone: string): number {
   return Math.min(...starts);
 }
 
-function offsetAt(ts: number, zone: string): number {
+export function offsetAt(ts: number, zone: string): number {
   return Date.parse(`${toLocal(ts, zone).slice(0, 19)}Z`) / 1000 - ts;
 }
 

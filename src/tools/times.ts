@@ -10,7 +10,7 @@ import { date, id, page, paging, READ } from "./read.js";
 const INCLUDE = "client,project,status,invoice";
 const hours = (sec: number) => f.round2(sec / 3600);
 const names = (ts: Ninja[]) => ts.map((t) => `${t.number || "ohne Nummer"} (${t.id})`).join(", ");
-const nowSeconds = () => Math.floor(Date.now() / 1000);
+export const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 /** Stunden einer Aufgabe, bei unlesbaren Zeiten der Fehler statt der Stunden. */
 function times(t: Ninja, zone: string, now: number) {
@@ -47,6 +47,22 @@ function summary(t: Ninja, zone: string, now: number) {
     stand_hinweis: hinweis,
     rechnung_id: t.invoice_id || undefined,
     ...times(t, zone, now).fields,
+  };
+}
+
+/** Aufgabe mit jedem Zeiteintrag. Unlesbare Zeiten stehen als Fehler darin und werfen nicht. */
+export function taskDetail(t: Ninja, zone: string, now: number) {
+  return {
+    ...summary(t, zone, now),
+    archiviert: Boolean(t.archived_at) || undefined,
+    geloescht: Boolean(t.is_deleted) || undefined,
+    eintraege: times(t, zone, now).entries.map((e) => ({
+      beginn: toLocal(e.start, zone),
+      ende: e.end === null ? "läuft" : toLocal(e.end, zone),
+      stunden: hours(seconds(e, now)),
+      text: e.text || undefined,
+      abrechenbar: e.billable,
+    })),
   };
 }
 
@@ -186,22 +202,7 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
     },
     async ({ aufgabe_id }) => {
       const t = (await ninja.get<{ data: Ninja }>(`/tasks/${aufgabe_id}`, { include: INCLUDE })).data;
-      const now = nowSeconds();
-      return f.result({
-        aufgabe: {
-          ...summary(t, zone, now),
-          archiviert: Boolean(t.archived_at) || undefined,
-          geloescht: Boolean(t.is_deleted) || undefined,
-          eintraege: times(t, zone, now).entries.map((e) => ({
-            beginn: toLocal(e.start, zone),
-            ende: e.end === null ? "läuft" : toLocal(e.end, zone),
-            stunden: hours(seconds(e, now)),
-            text: e.text || undefined,
-            abrechenbar: e.billable,
-          })),
-        },
-        zeitzone: zone,
-      });
+      return f.result({ aufgabe: taskDetail(t, zone, nowSeconds()), zeitzone: zone });
     },
   );
 
