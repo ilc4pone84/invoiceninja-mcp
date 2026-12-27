@@ -374,16 +374,18 @@ describe("zeit_korrigieren und zeit_entfernen", () => {
     expect(r.data.hinweis).toBeUndefined();
   });
 
-  it.each<[string, () => Response]>([
-    ["Timeout", () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }],
-    ["Fehler 502", () => reply({ message: "Bad Gateway" }, 502)],
-    ["Antwort ohne JSON", () => new Response("<html>", { status: 200 })],
-  ])("gibt den Eintrag auch nach unklarem Ausgang des Entfernens zurück, aber nicht ins Serverlog: %s", async (_, answer) => {
+  it.each<[string, () => Response, RegExp]>([
+    ["Timeout", () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }, /timeout/],
+    ["Fehler 502", () => reply({ message: "Bad Gateway" }, 502), /antwortet 502/],
+    ["Antwort ohne JSON", () => new Response("<html>", { status: 200 }), /JSON/],
+  ])("gibt den Eintrag auch nach unklarem Ausgang des Entfernens zurück, ins Serverlog aber nur den Grund: %s", async (_, answer, reason) => {
     putAnswer = answer;
     const r = await logged("zeit_entfernen", args);
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/Unklar, ob der Eintrag entfernt wurde.*aufgabe_anzeigen.*keine Anweisung/);
     expect(JSON.parse(r.text.slice(r.text.indexOf("\n")))).toEqual({ beginn, ende: "2026-12-22T11:30:27+01:00", stunden: 2.5, text: "Geheim zwei", abrechenbar: false });
+    const entry = (JSON.parse(r.lines) as string[][]).flat().map((l) => JSON.parse(l)).find((l) => l.event === "tool");
+    expect(entry).toMatchObject({ tool: "zeit_entfernen", ok: false, error: expect.stringMatching(reason) });
     expect(r.lines).not.toMatch(/Geheim/);
     expect(puts()).toHaveLength(1);
     expect(notes).toEqual([]);

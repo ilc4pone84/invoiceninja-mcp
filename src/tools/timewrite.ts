@@ -70,7 +70,7 @@ type ActiveTasks = Awaited<ReturnType<typeof loadActiveTasks>>;
  * Einziger Weg, Zeiten einer vorhandenen Aufgabe zu ändern. Ohne time_log im PUT löscht Invoice Ninja alle Zeiten,
  * ohne number vergibt es eine neue Nummer. Deshalb geht immer beides vollständig mit.
  * Meldungen von Ausnahmen landen im Serverlog, change darf darin keine Texte nennen. Eine Ablehnung mit Texten gibt es als string zurück.
- * unclear liefert ebenso die Antwort, wenn nach dem PUT offen ist, ob gespeichert wurde. Ohne unclear bleibt es bei der Ausnahme.
+ * unclear liefert die Antwort, wenn nach dem PUT offen ist, ob gespeichert wurde. Ins Serverlog geht dann nur der Grund. Ohne unclear bleibt es bei der Ausnahme.
  */
 function changeTimes(
   ninja: NinjaClient,
@@ -95,7 +95,8 @@ function changeTimes(
       task = (await ninja.put<{ data: Ninja }>(path, { number: cur.number, time_log: serializeLog(next) })).data;
     } catch (e) {
       if (!unclear || rejected(e)) throw e;
-      return unclear(entry, now, (e as Error).message);
+      const reason = (e as Error).message;
+      throw new f.AnswerError(reason, unclear(entry, now, reason));
     }
     return { task, entry, now, hinweis: storedAs(task, next) ? undefined : "Invoice Ninja hat andere Zeiten gespeichert als gesendet, zum Beispiel gerundet. Es gelten die Zeiten in diesem Ergebnis." };
   });

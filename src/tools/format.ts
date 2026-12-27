@@ -152,6 +152,17 @@ export function result(data: unknown) {
   };
 }
 
+/** Ein Fehler, dessen Antwort Inhalte nennt. message geht ins Serverlog und enthält keine, answer geht nur an den Aufrufer. */
+export class AnswerError extends Error {
+  constructor(
+    message: string,
+    readonly answer: string,
+  ) {
+    super(message);
+    this.name = "AnswerError";
+  }
+}
+
 export function errorResult(message: string) {
   return { isError: true, content: [{ type: "text" as const, text: message }] };
 }

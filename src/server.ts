@@ -6,6 +6,7 @@ import { AuthError, type Authenticator } from "./auth.js";
 import type { Config } from "./config.js";
 import { NinjaClient, NinjaError } from "./ninja.js";
 import { log, type Notifier } from "./notify.js";
+import { AnswerError, errorResult } from "./tools/format.js";
 import { registerProjectTools } from "./tools/projects.js";
 import { registerReadTools } from "./tools/read.js";
 import { registerTimeTools } from "./tools/times.js";
@@ -38,8 +39,8 @@ export function buildMcpServer(ninja: NinjaClient, notify: Notifier, cfg: Pick<C
         return r;
       } catch (e) {
         log({ event: "tool", tool: name, who, ok: false, ms: Date.now() - t0, error: (e as Error).message });
-        const msg = e instanceof NinjaError ? e.message : `Fehler: ${(e as Error).message}`;
-        return { isError: true, content: [{ type: "text", text: msg }] };
+        if (e instanceof AnswerError) return errorResult(e.answer);
+        return errorResult(e instanceof NinjaError ? e.message : `Fehler: ${(e as Error).message}`);
       }
     });
   registerReadTools(server, ninja);
