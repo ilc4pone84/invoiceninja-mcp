@@ -7,7 +7,8 @@ import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 import { date, id, page, paging, READ } from "./read.js";
 
-const INCLUDE = "client,project,status,invoice";
+/** Alles, was standOf und rateOf brauchen, dazu Kunde und Status */
+export const INCLUDE = "client,project,status,invoice";
 const hours = (sec: number) => f.round2(sec / 3600);
 export const names = (ts: Ninja[]) => ts.map((t) => `${t.number || "ohne Nummer"} (${t.id})`).join(", ");
 export const nowSeconds = () => Math.floor(Date.now() / 1000);

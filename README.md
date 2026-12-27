@@ -17,7 +17,7 @@ Jeder Entwurf, jede Ausgabe, jeder Kunde und jedes angelegte Projekt trägt `Ang
 
 ## Werkzeuge
 
-Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_auflisten`, `rechnung_anzeigen`, `angebote_auflisten`, `angebot_anzeigen`, `zahlungen_auflisten`, `ausgaben_auflisten`, `stammdaten_auflisten`, `auswertung`, `projekte_auflisten`, `projekt_anzeigen`, `aufgaben_auflisten`, `aufgabe_anzeigen`, `stunden_auswerten`.
+Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_auflisten`, `rechnung_anzeigen`, `angebote_auflisten`, `angebot_anzeigen`, `zahlungen_auflisten`, `ausgaben_auflisten`, `stammdaten_auflisten`, `auswertung`, `projekte_auflisten`, `projekt_anzeigen`, `aufgaben_auflisten`, `aufgabe_anzeigen`, `stunden_auswerten`, `abrechnung_vorschau`.
 
 Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entwurf_anlegen`, `angebot_entwurf_aendern`, `ausgabe_anlegen`, `kunde_anlegen`, `projekt_anlegen`, `projekt_aendern`, `zeit_nachtragen`, `zeit_korrigieren`, `zeit_entfernen`, `timer_starten`, `timer_stoppen`.
 
