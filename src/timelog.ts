@@ -139,6 +139,8 @@ export interface Summary {
   cut: number;
   noProject: { tasks: number; seconds: number };
   unknown: { tasks: number; seconds: number };
+  /** offen trotz verknüpfter Rechnung, weil sie storniert, rückgängig gemacht oder gelöscht ist */
+  released: { tasks: number; seconds: number };
   unreadable: Ninja[];
 }
 
@@ -157,7 +159,7 @@ function add(sum: Sum, sec: number, rate: number | undefined) {
 /** Stunden und Beträge je Projekt im Zeitraum [from, to). Rundet nicht. */
 export function summarize(tasks: Ninja[], { from, to, now }: { from: number; to: number; now: number }): Summary {
   const projects = new Map<string, ProjectTotals>();
-  const out: Summary = { projects: [], total: emptyTotals(), cut: 0, noProject: { tasks: 0, seconds: 0 }, unknown: { tasks: 0, seconds: 0 }, unreadable: [] };
+  const out: Summary = { projects: [], total: emptyTotals(), cut: 0, noProject: { tasks: 0, seconds: 0 }, unknown: { tasks: 0, seconds: 0 }, released: { tasks: 0, seconds: 0 }, unreadable: [] };
 
   for (const task of tasks) {
     let entries: Entry[];
@@ -193,9 +195,10 @@ export function summarize(tasks: Ninja[], { from, to, now }: { from: number; to:
       }
       if (entry.billable) billable += sec;
     }
-    if (stand === "unbekannt" && billable > 0) {
-      out.unknown.tasks++;
-      out.unknown.seconds += billable;
+    const special = stand === "unbekannt" ? out.unknown : stand === "offen" && task.invoice_id ? out.released : undefined;
+    if (special && billable > 0) {
+      special.tasks++;
+      special.seconds += billable;
     }
   }
   out.projects = [...projects.values()].filter((p) => p.nonBillable > 0 || Object.values(p.billable).some((x) => x.seconds > 0));
