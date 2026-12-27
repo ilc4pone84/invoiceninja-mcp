@@ -19,12 +19,24 @@ export interface Config {
   ntfyTitle: string;
   /** Text, der in die privaten Notizen jedes Entwurfs geschrieben wird */
   draftMarker: string;
+  /** Entscheidet, zu welchem Tag ein Zeiteintrag gehört */
+  timezone: string;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const v = env[name]?.trim();
   if (!v) throw new Error(`Umgebungsvariable ${name} fehlt`);
   return v;
+}
+
+function timezone(env: NodeJS.ProcessEnv): string {
+  const zone = env.TIMEZONE?.trim() || "Europe/Berlin";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+  } catch {
+    throw new Error(`TIMEZONE ist keine bekannte Zeitzone: ${zone}`);
+  }
+  return zone;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -50,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ntfyUrl: env.NTFY_TOPIC?.trim() ? `https://ntfy.sh/${env.NTFY_TOPIC.trim()}` : undefined,
     ntfyTitle: env.NTFY_TITLE ?? "Invoice Ninja MCP auf olav",
     draftMarker: env.DRAFT_MARKER ?? "Angelegt von Claude über MCP",
+    timezone: timezone(env),
   };
 
   if (authMode === "cloudflare_access") {

@@ -21,6 +21,8 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", new RegExp(`^/(clients|invoices|quotes|payments|expenses|vendors|expense_categories|products)(/${ID})?$`)],
   ["POST", /^\/(clients|invoices|quotes|expenses)$/],
   ["PUT", new RegExp(`^/(invoices|quotes)/${ID}$`)],
+  ["GET", new RegExp(`^/tasks(/${ID})?$`)],
+  ["GET", /^\/task_statuses$/],
 ];
 
 // Query-Parameter, mit denen Invoice Ninja beim Speichern Aktionen auslöst.
