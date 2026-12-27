@@ -2,6 +2,8 @@
 import { offsetAt, toLocal, type Entry, type TaskLog } from "./timelog.js";
 
 const DAY = 86_400;
+/** Ab dieser Dauer gilt ein Timer als vergessen. */
+const FORGOTTEN = 10 * 3600;
 
 /** Alle Zeitpunkte mit dieser Ortszeit, in der doppelten Stunde im Oktober zwei. Wirft, wenn es sie nicht gibt. */
 function instantsOf(local: string, zone: string): number[] {
@@ -74,13 +76,30 @@ export function checkEntry(entry: Entry, now: number): void {
 /** Ersetzt old durch next. Geprüft werden nur geänderte Zeiten, damit sich ein Text auch bei einem ungewöhnlichen Eintrag korrigieren lässt. */
 export function changeEntry(entries: Entry[], old: Entry, next: Entry, now: number): Entry[] {
   if (next.start === old.start && next.end === old.end) return entries.map((e) => (e === old ? next : e));
-  if (old.end === null && next.end !== null) throw new Error("Der Timer dieses Eintrags läuft noch. Ein Ende bekommt er erst durch das Stoppen.");
+  if (old.end === null && next.end !== null) throw new Error("Der Timer dieses Eintrags läuft noch. Ein Ende setzt nur timer_stoppen.");
   checkEntry(next, now);
   return insertEntry(entries.filter((e) => e !== old), next);
 }
 
 /** Wirft bei einem laufenden Eintrag: Invoice Ninja hielte den Timer der Aufgabe sonst weiter für laufend. */
 export function removeEntry(entries: Entry[], old: Entry): Entry[] {
-  if (old.end === null) throw new Error("Der Timer dieses Eintrags läuft noch. Entfernen geht erst nach dem Stoppen.");
+  if (old.end === null) throw new Error("Der Timer dieses Eintrags läuft noch. Entfernen geht erst nach timer_stoppen.");
   return entries.filter((e) => e !== old);
+}
+
+/** Alle laufenden Einträge mit ihrer Aufgabe. */
+export function findRunning(tasks: TaskLog[]) {
+  return tasks.flatMap(({ task, entries }) => entries.filter((e) => e.end === null).map((entry) => ({ task, entry })));
+}
+
+/** Beendet den laufenden Eintrag, ohne end jetzt. Ab 10 Stunden wirft es ohne end, damit ein vergessener Timer nicht in der Abrechnung landet. */
+export function stopEntry(entries: Entry[], end: number | undefined, now: number, zone: string): { next: Entry[]; entry: Entry } {
+  const running = entries.find((e) => e.end === null);
+  if (!running) throw new Error("In dieser Aufgabe läuft kein Timer.");
+  if (end === undefined && now - running.start >= FORGOTTEN) {
+    throw new Error(`Der Timer läuft seit ${toLocal(running.start, zone)}, also 10 Stunden oder länger. Bitte den Nutzer fragen, wann er enden soll, und das als ende angeben.`);
+  }
+  const entry = { ...running, end: end ?? now };
+  checkEntry(entry, now);
+  return { next: insertEntry(entries.filter((e) => e !== running), entry), entry };
 }

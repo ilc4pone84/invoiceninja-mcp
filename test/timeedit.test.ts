@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeEntry, checkEntry, findOverlaps, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog } from "../src/timeedit.js";
+import { changeEntry, checkEntry, findOverlaps, findRunning, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog, stopEntry } from "../src/timeedit.js";
 
 const BERLIN = "Europe/Berlin";
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -133,12 +133,12 @@ describe("changeEntry und removeEntry", () => {
   it("ändert Beginn und Text eines laufenden Eintrags, setzt aber kein Ende", () => {
     const next = { ...running, start: 450, text: "neu" };
     expect(changeEntry(all, running, next, 1000)).toEqual([a, b, next]);
-    expect(() => changeEntry(all, running, { ...running, end: 600 }, 1000)).toThrow(/läuft noch.*Stoppen/);
+    expect(() => changeEntry(all, running, { ...running, end: 600 }, 1000)).toThrow(/läuft noch.*timer_stoppen/);
   });
   it("entfernt genau einen Eintrag, auch den letzten, aber keinen laufenden", () => {
     expect(removeEntry(all, a)).toEqual([b, running]);
     expect(removeEntry([a], a)).toEqual([]);
-    expect(() => removeEntry(all, running)).toThrow(/läuft noch.*Stoppen/);
+    expect(() => removeEntry(all, running)).toThrow(/läuft noch.*timer_stoppen/);
   });
 });
 
@@ -168,5 +168,39 @@ describe("findOverlaps", () => {
   });
   it("lässt die eigene Aufgabe weg", () => {
     expect(findOverlaps([{ task: { id: "t1" }, entries: [e(100, 200)] }], "t1", e(100, 200), 300)).toEqual([]);
+  });
+});
+
+describe("findRunning und stopEntry", () => {
+  const start = ts("2026-12-22T08:00:00Z");
+  const done = { start: start - 200, end: start - 100, text: "a", billable: true };
+  const running = { start, end: null, text: "geheim", billable: false };
+  const HOURS_10 = 36_000;
+
+  it("findet laufende Einträge aller Aufgaben", () => {
+    const task = (id: string, entries: Array<typeof done | typeof running>) => ({ task: { id }, entries });
+    const found = findRunning([task("t1", [done]), task("t2", [done, running]), task("t3", [])]);
+    expect(found).toEqual([{ task: { id: "t2" }, entry: running }]);
+  });
+  it("stoppt bis kurz vor 10 Stunden jetzt und lässt alles andere gleich", () => {
+    const now = start + HOURS_10 - 1;
+    const entry = { ...running, end: now };
+    expect(stopEntry([done, running], undefined, now, BERLIN)).toEqual({ next: [done, entry], entry });
+  });
+  it("verlangt ab genau 10 Stunden ein Ende und nennt den Beginn ohne Text", () => {
+    const stop = () => stopEntry([running], undefined, start + HOURS_10, BERLIN);
+    expect(stop).toThrow(/seit 2026-12-22T09:00:00\+01:00.*ende angeben/);
+    expect(stop).not.toThrow(/geheim/);
+  });
+  it("nimmt mit ausdrücklichem Ende auch mehr als 10 Stunden an", () => {
+    const end = start + HOURS_10 + 60;
+    expect(stopEntry([running], end, end, BERLIN).entry.end).toBe(end);
+  });
+  it.each([
+    ["Ende gleich dem Beginn", [running], start, /nach dem Beginn/],
+    ["Ende in der Zukunft", [running], start + 101, /Zukunft/],
+    ["kein laufender Eintrag", [done], undefined, /läuft kein Timer/],
+  ])("lehnt ab: %s", (_, entries, end, message) => {
+    expect(() => stopEntry(entries, end, start + 100, BERLIN)).toThrow(message);
   });
 });

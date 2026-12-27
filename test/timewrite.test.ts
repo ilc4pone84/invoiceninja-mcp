@@ -508,3 +508,169 @@ describe("Überschneidung mit anderen Aufgaben", () => {
     },
   );
 });
+
+describe("timer_starten und timer_stoppen", () => {
+  const now = ts(NOW);
+  const old = [now - 90_000, now - 86_400, "Geheim alt", false];
+  const running = [now - 9000, 0, "Geheim läuft", false];
+  const task = (id: string, log: unknown[][], extra: Row = {}): Row => ({
+    id, number: `00${id}`, project_id: "p1", invoice_id: "", description: "Geheimname", time_log: JSON.stringify(log), ...extra,
+  });
+  const neu = { projekt_id: "p1", beschreibung: "Startseite" };
+  const writes = () => [...posts(), ...puts()];
+  /** Invoice Ninja speichert neue Aufgaben, damit die nächste Suche sie findet. */
+  const store = (body: Row) => {
+    tasks.neu1 = { id: "neu1", number: "0042", invoice_id: "", ...body };
+    return reply({ data: tasks.neu1 });
+  };
+  const full = () => reply({ data: Array.from({ length: 500 }, (_, i) => task(`x${i}`, [])), meta: { pagination: { total_pages: 11 } } });
+
+  /** Der Aufruf scheitert, schreibt nichts und meldet nichts, und im Serverlog stehen keine Namen und Texte. */
+  async function refused(name: string, args: Row, message: RegExp) {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const r = await call(name, args);
+    const lines = JSON.stringify(log.mock.calls);
+    log.mockRestore();
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(message);
+    expect(lines).toContain(name);
+    expect(lines).not.toMatch(/Geheim/);
+    expect([...writes(), ...notes]).toEqual([]);
+  }
+
+  describe("timer_starten", () => {
+    beforeEach(() => void (tasks = { t1: task("t1", [old]), t2: task("t2", [old]) }));
+
+    it("prüft Projekt und laufende Timer und legt eine Aufgabe mit offenem Eintrag an", async () => {
+      const r = await call("timer_starten", { ...neu, text: "Geheimtext", abrechenbar: false });
+      expect(calls.map((x) => `${x.method} ${x.url.pathname}${x.url.search}`)).toEqual(["GET /api/v1/projects/p1", LIST, "POST /api/v1/tasks"]);
+      const body = posts()[0]!.body!;
+      expect(body).toEqual({ project_id: "p1", description: "Startseite", time_log: expect.any(String) });
+      expect(JSON.parse(String(body.time_log))).toEqual([[now, 0, "Geheimtext", false]]);
+      expect(r.data.angelegt).toMatchObject({ id: "neu1", laeuft_seit: "2026-12-23T13:00:00+01:00" });
+      expect(r.data.hinweis).toBeUndefined();
+      expect(notes).toEqual(["Timer gestartet: Aufgabe ID neu1, 0,00 h"]);
+    });
+
+    it("startet in einer vorhandenen Aufgabe und schickt Nummer und übrige Zeiten mit", async () => {
+      const r = await call("timer_starten", { aufgabe_id: "t1" });
+      expect(sentLog()).toEqual([old, [now, 0, "", true]]);
+      expect(r.data.geaendert.laeuft_seit).toBe("2026-12-23T13:00:00+01:00");
+      expect(notes).toEqual(["Timer gestartet: Aufgabe ID t1, 0,00 h"]);
+    });
+
+    it.each<[string, Row]>([["neue Aufgabe", neu], ["vorhandene Aufgabe", { aufgabe_id: "t1" }]])(
+      "lehnt einen zweiten Timer ab und nennt Aufgabe und Startzeit: %s",
+      async (_, args) => {
+        tasks.t2 = task("t2", [old, running]);
+        await refused("timer_starten", args, /läuft schon ein Timer: Aufgabe 00t2 \(ID t2\) seit 2026-12-23T10:30:00\+01:00/);
+      },
+    );
+
+    it("startet bei zwei gleichzeitigen Aufrufen nur einen, auch in verschiedenen Aufgaben", async () => {
+      // Ohne Sperre finden beide keinen Timer: Die Liste entsteht sofort, das Lesen von t1 wartet auf die zweite Liste, mit Sperre höchstens 200 ms.
+      onPost = store;
+      const lists = () => calls.length - single().length;
+      afterRead = () => vi.waitFor(() => expect(lists()).toBe(2), { timeout: 200, interval: 10 }).catch(() => {});
+      const rs = await Promise.all([call("timer_starten", { aufgabe_id: "t1" }), call("timer_starten", { aufgabe_id: "t2" })]);
+      expect(rs.map((r) => r.isError).sort()).toEqual([false, true]);
+      expect(rs.find((r) => r.isError)!.text).toMatch(/läuft schon ein Timer/);
+      expect(puts()).toHaveLength(1);
+    });
+
+    it("nimmt die Uhrzeit nach dem Warten, nicht die des Aufrufs", async () => {
+      afterRead = async () => void vi.setSystemTime(new Date((now + 60) * 1000));
+      await call("timer_starten", { aufgabe_id: "t1" });
+      expect(sentLog()).toEqual([old, [now + 60, 0, "", true]]);
+      onList = () => {
+        vi.setSystemTime(new Date((now + 120) * 1000));
+        return reply({ data: [] });
+      };
+      await call("timer_starten", neu);
+      expect(JSON.parse(String(posts()[0]!.body!.time_log))).toEqual([[now + 120, 0, "", true]]);
+    });
+
+    it("startet nach einem gescheiterten Start wieder", async () => {
+      onList = () => reply({ message: "kaputt" }, 500);
+      await refused("timer_starten", neu, /500/);
+      onList = () => reply({ data: [] });
+      expect((await call("timer_starten", neu)).isError).toBe(false);
+    });
+
+    it.each<[string, () => void, Row, RegExp]>([
+      ["unlesbare Zeiten", () => (tasks.t2 = task("t2", [], { time_log: "kaputt" })), neu, /unlesbar: 00t2 \(t2\).*nichts gestartet/],
+      ["mehr als 5000 Aufgaben", () => (onList = full), neu, /mehr als 5000.*nichts gestartet/],
+      ["Aufgabe ohne Projekt", () => (tasks.t1 = task("t1", [], { project_id: "" })), { aufgabe_id: "t1" }, /keinem Projekt/],
+      ["Aufgabe mit Rechnung", () => (tasks.t1 = task("t1", [], { invoice_id: "r1" })), { aufgabe_id: "t1" }, /Rechnung verknüpft/],
+      ["archiviertes Projekt", () => {}, { ...neu, projekt_id: "alt1" }, /archiviert/],
+      ["Aufgabe und Projekt", () => {}, { ...neu, aufgabe_id: "t1" }, /entweder aufgabe_id/],
+    ])("startet nichts: %s", async (_, prepare, args, message) => {
+      prepare();
+      await refused("timer_starten", args, message);
+    });
+  });
+
+  describe("timer_stoppen", () => {
+    beforeEach(() => void (tasks = { t1: task("t1", [old, running]), t2: task("t2", [old]) }));
+
+    it("stoppt den laufenden Timer jetzt und lässt alles andere gleich", async () => {
+      const r = await call("timer_stoppen", {});
+      expect(calls.map((x) => `${x.method} ${x.url.pathname}${x.url.search}`)).toEqual([LIST, "GET /api/v1/tasks/t1?include=invoice", "PUT /api/v1/tasks/t1"]);
+      expect(sentLog()).toEqual([old, [now - 9000, now, "Geheim läuft", false]]);
+      expect(notes).toEqual(["Timer gestoppt: Aufgabe ID t1, 2,50 h"]);
+      expect(r.data.geaendert.eintraege[1].stunden).toBe(2.5);
+      expect(r.data.geaendert.laeuft_seit).toBeUndefined();
+      expect(r.data.hinweis).toBeUndefined();
+    });
+
+    it("stoppt zur angegebenen Zeit, auch ohne Projekt", async () => {
+      tasks.t1 = task("t1", [old, running], { project_id: "" });
+      await call("timer_stoppen", { ende: "2026-12-23T11:30" });
+      expect(sentLog()).toEqual([old, [now - 9000, now - 5400, "Geheim läuft", false]]);
+      expect(notes).toEqual(["Timer gestoppt: Aufgabe ID t1, 1,00 h"]);
+    });
+
+    it("stoppt bei mehreren laufenden den genannten und weist auf die Überschneidung hin", async () => {
+      tasks.t2 = task("t2", [[now - 3600, 0, "", true]]);
+      const r = await call("timer_stoppen", { aufgabe_id: "t1" });
+      expect(sentLog()).toEqual([old, [now - 9000, now, "Geheim läuft", false]]);
+      expect(r.data.hinweis).toBe("Überschneidet sich mit Aufgabe 00t2 (ID t2), 12:00 bis 13:00.");
+    });
+
+    it("stoppt mit aufgabe_id auch, wenn die Suche unvollständig ist", async () => {
+      tasks.t2 = task("t2", [], { time_log: "kaputt" });
+      const r = await call("timer_stoppen", { aufgabe_id: "t1" });
+      expect(sentLog()).toEqual([old, [now - 9000, now, "Geheim läuft", false]]);
+      expect(r.data.hinweis).toMatch(/Überschneidungen unvollständig.*00t2/);
+    });
+
+    it("entscheidet nach dem frischen Stand der Aufgabe, nicht nach der Liste", async () => {
+      onList = () => reply({ data: [task("t2", [running])] });
+      await refused("timer_stoppen", {}, /In dieser Aufgabe läuft kein Timer/);
+    });
+
+    const forgotten = [now - 36_000, 0, "Geheim läuft", true];
+    it.each<[string, Row]>([["ohne aufgabe_id", {}], ["mit aufgabe_id", { aufgabe_id: "t1" }]])(
+      "stoppt einen vergessenen Timer ab 10 Stunden nur mit ende: %s",
+      async (_, args) => {
+        tasks.t1 = task("t1", [old, forgotten]);
+        await refused("timer_stoppen", args, /seit 2026-12-23T03:00:00\+01:00.*ende angeben/);
+        await call("timer_stoppen", { ...args, ende: "2026-12-23T05:00" });
+        expect(sentLog()).toEqual([old, [now - 36_000, now - 28_800, "Geheim läuft", true]]);
+      },
+    );
+
+    it.each<[string, () => void, Row, RegExp]>([
+      ["keiner läuft", () => (tasks.t1 = task("t1", [old])), {}, /^Kein laufender Timer gefunden\. Es wurde nichts gestoppt\.$/],
+      ["mehrere laufen", () => (tasks.t2 = task("t2", [running])), {}, /mehrere Timer: Aufgabe 00t1 \(ID t1\) seit 2026-12-23T10:30:00\+01:00; Aufgabe 00t2 .*aufgabe_id angeben/],
+      ["Suche unvollständig", () => (tasks.t2 = task("t2", [], { time_log: "kaputt" })), {}, /Gefunden: Aufgabe 00t1 .*unlesbar: 00t2 .*aufgabe_id angeben/],
+      ["mehr als 5000 Aufgaben", () => (onList = full), {}, /Kein laufender Timer gefunden\. .*mehr als 5000.*aufgabe_id angeben/],
+      ["Ende vor Beginn", () => {}, { ende: "2026-12-23T10:00" }, /nach dem Beginn/],
+      ["Ende in der Zukunft", () => {}, { ende: "2026-12-23T13:01" }, /Zukunft/],
+      ["Aufgabe mit Rechnung", () => (tasks.t1 = task("t1", [running], { invoice_id: "r1" })), {}, /Rechnung verknüpft/],
+    ])("stoppt nichts: %s", async (_, prepare, args, message) => {
+      prepare();
+      await refused("timer_stoppen", args, message);
+    });
+  });
+});
