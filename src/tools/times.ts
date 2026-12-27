@@ -92,13 +92,12 @@ function quota({ project, sinceStart: s }: ProjectTotals) {
 /** Stand im Werkzeug → client_status in Invoice Ninja. laeuft filtert der Server selbst, is_running ist nicht verlässlich. */
 const CLIENT_STATUS = { offen: "uninvoiced", mit_rechnung: "invoiced", laeuft: undefined, alle: "all" } as const;
 
-/** IDs zu einem Statusnamen, durch Komma getrennt, weil Namen doppelt vorkommen können. */
-async function statusIds(ninja: NinjaClient, name: string): Promise<string> {
+/** IDs zu einem Statusnamen, durch Komma getrennt, weil Namen doppelt vorkommen können. Leer, wenn es ihn nicht gibt. */
+async function statusIds(ninja: NinjaClient, name: string): Promise<{ ids: string; vorhanden: string }> {
   const { items } = await ninja.getAll<Ninja>("/task_statuses", { status: "active" }, 1000);
   const key = (v: unknown) => String(v).trim().toLowerCase();
   const hits = items.filter((x) => key(x.name) === key(name));
-  if (hits.length === 0) throw new Error(`Aufgabenstatus „${name}“ gibt es nicht. Vorhanden: ${items.map((x) => x.name).join(", ")}`);
-  return hits.map((x) => x.id).join(",");
+  return { ids: hits.map((x) => x.id).join(","), vorhanden: items.map((x) => x.name).join(", ") };
 }
 
 export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: string) {
@@ -122,11 +121,14 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
       if (status && stand === "mit_rechnung") {
         return f.errorResult("Invoice Ninja filtert nach Aufgabenstatus nur Aufgaben ohne Rechnung. Status und Stand 'mit_rechnung' gehen nicht zusammen.");
       }
+      const found = status ? await statusIds(ninja, status) : undefined;
+      // Kein throw: Die Meldung enthält die Eingabe, und der Text einer Ausnahme landet im Log.
+      if (found && !found.ids) return f.errorResult(`Aufgabenstatus „${status}“ gibt es nicht. Vorhanden: ${found.vorhanden}`);
       const query = {
         project_tasks: projekt_id,
         client_id: kunde_id,
         client_status: CLIENT_STATUS[stand],
-        task_status: status && (await statusIds(ninja, status)),
+        task_status: found?.ids,
         filter: suche,
         status: "active",
         include: INCLUDE,
@@ -224,7 +226,7 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
         s.cut && `${s.cut} Einträge reichen über den Rand des Zeitraums und zählen anteilig.`,
         s.noProject.tasks && `${s.noProject.tasks} Aufgaben ohne Projekt mit ${hours(s.noProject.seconds)} Stunden sind nicht in den Summen. Bitte einem Projekt zuordnen.`,
         s.unreadable.length && `Zeiten unlesbar, nicht in den Summen: ${names(s.unreadable)}`,
-        s.unknown.tasks && `${s.unknown.tasks} Aufgaben mit ${hours(s.unknown.seconds)} Stunden haben eine Rechnung, die der Server nicht sehen darf. Sie zählen nur in 'gesamt'.`,
+        s.unknown.tasks && `${s.unknown.tasks} Aufgaben mit ${hours(s.unknown.seconds)} Stunden haben eine Rechnung, die der Server nicht sehen darf. Sie stehen unter 'stand_unbekannt' und zählen in 'gesamt' und im Kontingent mit.`,
         truncated && "Mehr als 5000 Aufgaben, Summen unvollständig",
       ].filter(Boolean);
       return f.result({

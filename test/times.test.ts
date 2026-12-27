@@ -173,10 +173,14 @@ describe("aufgaben_auflisten", () => {
     expect(query().task_status).toBe("s2,s3");
   });
 
-  it("nennt bei unbekanntem Status die vorhandenen", async () => {
-    const r = await call("aufgaben_auflisten", { status: "Erledigt" });
+  it("nennt bei unbekanntem Status die vorhandenen, aber nicht im Log", async () => {
+    const lines: string[] = [];
+    const out = vi.spyOn(console, "log").mockImplementation((line) => void lines.push(String(line)));
+    const r = await call("aufgaben_auflisten", { status: "Wartet auf Kunde Müller" }).finally(() => out.mockRestore());
     expect(r.isError).toBe(true);
-    expect(r.text).toContain("In Arbeit, Fertig");
+    expect(r.text).toContain("„Wartet auf Kunde Müller“ gibt es nicht. Vorhanden: In Arbeit, Fertig");
+    expect(lines.some((l) => l.includes('"tool":"aufgaben_auflisten"') && l.includes('"ok":false'))).toBe(true);
+    expect(lines.join()).not.toMatch(/Müller|In Arbeit/);
     expect(calls.some((x) => x.url.pathname === "/api/v1/tasks")).toBe(false);
   });
 
@@ -249,9 +253,11 @@ describe("stunden_auswerten", () => {
       expect.stringMatching(/^1 Einträge reichen über den Rand/),
       expect.stringMatching(/^1 Aufgaben ohne Projekt mit 1.5 Stunden/),
       "Zeiten unlesbar, nicht in den Summen: T3 (t3)",
-      expect.stringMatching(/^1 Aufgaben mit 1 Stunden haben eine Rechnung/),
+      "1 Aufgaben mit 1 Stunden haben eine Rechnung, die der Server nicht sehen darf. Sie stehen unter 'stand_unbekannt' und zählen in 'gesamt' und im Kontingent mit.",
     ]);
-    expect(r.data.gesamt.gesamt).toBe(3);
+    expect(r.data.gesamt).toMatchObject({ gesamt: 3, stand_unbekannt: { stunden: 1 } });
+    // 4 Stunden aus „rand“ und 1 aus „blind“
+    expect(r.data.projekte[0].kontingent.stunden.verbraucht).toBe(5);
   });
 
   it("weist auf unvollständige Summen hin", async () => {
