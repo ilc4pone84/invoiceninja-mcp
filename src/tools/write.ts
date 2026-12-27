@@ -28,7 +28,7 @@ type Position = z.infer<typeof position>;
 const linkedPosition = position.extend({
   // Mehr als beim Anlegen, denn hier kommen auch lange Aufgabenbeschreibungen aus der Weboberfläche unverändert zurück.
   text: text(20_000).describe("Beschreibung der Leistung"),
-  menge: z.number().positive().max(1_000_000).optional().describe("Ohne Angabe bleibt die Menge einer verknüpften Position, sonst 1. Pflicht, wenn mehrere Positionen dieselbe aufgabe_id oder ausgabe_id tragen"),
+  menge: z.number().positive().max(1_000_000).optional().describe("Ohne Angabe bleibt die Menge einer verknüpften Position, sonst 1"),
   aufgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
   ausgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
 });
@@ -59,47 +59,34 @@ function lineItems(ps: Position[]) {
   }));
 }
 
-/** Angaben, die ohne Eingabe von der bisherigen Position bleiben, mit ihrem Feld in Invoice Ninja */
-const KEPT = { produkt: "product_key", rabatt: "discount", steuer_name: "tax_name1", steuer_satz: "tax_rate1" } as const;
-
 /** Die Verknüpfung einer Position, z. B. "Aufgabe t1". Leer ohne Verknüpfung. */
 const linkOf = (task: unknown, expense: unknown) => [task && `Aufgabe ${task}`, expense && `Ausgabe ${expense}`].filter(Boolean).join(" mit ");
 
 /**
  * Neue Positionen für einen Entwurf, an dem Aufgaben oder Ausgaben hängen. Invoice Ninja löst beim Speichern jede Verknüpfung,
  * die in den Positionen fehlt, und die Zeit ließe sich doppelt abrechnen. Weicht die Eingabe ab, ist das Ergebnis die Ablehnung als string.
- * Tragen mehrere Positionen dieselbe Verknüpfung, gehören sie in ihrer Reihenfolge zusammen. Jede braucht dann eine Menge und alle Angaben,
- * in denen sie sich bisher unterscheiden. Sonst bekäme bei vertauschter Reihenfolge jede still die Werte der anderen.
+ * Tragen schon am Entwurf mehrere Positionen dieselbe Verknüpfung, ist nicht eindeutig, welche gemeint ist. Dann wird immer abgelehnt.
  */
 function relinkedItems(current: Ninja[], ps: LinkedPosition[]): Ninja[] | string {
-  const before = new Map<string, Ninja[]>();
-  for (const li of current) {
-    const link = linkOf(li.task_id, li.expense_id);
-    if (link) before.set(link, [...(before.get(link) ?? []), li]);
+  const links = current.map((li) => linkOf(li.task_id, li.expense_id)).filter(Boolean);
+  const repeated = (keys: string[]) => keys.filter((k, i) => keys.indexOf(k) !== i);
+  const ambiguous = [...new Set(repeated(links))];
+  if (ambiguous.length) {
+    return `Am Entwurf tragen mehrere Positionen dieselbe Verknüpfung: ${ambiguous.join(", ")}. Seine Positionen lassen sich nur in der Weboberfläche ändern. Es wurde nichts geändert.`;
   }
+  const before = new Map(current.map((li) => [linkOf(li.task_id, li.expense_id), li]));
+  before.delete("");
   const after = ps.map((p) => linkOf(p.aufgabe_id, p.ausgabe_id)).filter(Boolean);
-  const count = (link: string) => after.filter((k) => k === link).length;
   const problems = [
-    ["Es fehlen", [...before].filter(([k, items]) => count(k) < items.length).map(([k]) => k)],
+    ["Es fehlen", links.filter((k) => !after.includes(k))],
     ["Nicht am Entwurf", after.filter((k) => !before.has(k))],
-    ["Doppelt", [...before].filter(([k, items]) => count(k) > items.length).map(([k]) => k)],
+    ["Doppelt", repeated(after)],
   ].flatMap(([label, keys]) => (keys!.length ? [`${label}: ${[...new Set(keys)].join(", ")}.`] : []));
   if (problems.length) {
     return `Die Verknüpfungen am Entwurf müssen gleich bleiben. ${problems.join(" ")} Es wurde nichts geändert. rechnung_anzeigen nennt je Position aufgabe_id und ausgabe_id. Eine Aufgabe herausnehmen geht nur in der Weboberfläche.`;
   }
-  const unclear = ps.flatMap((p) => {
-    const link = linkOf(p.aufgabe_id, p.ausgabe_id);
-    const olds = before.get(link) ?? [];
-    if (olds.length < 2) return [];
-    const differing = (Object.keys(KEPT) as Array<keyof typeof KEPT>).filter((k) => new Set(olds.map((li) => String(li[KEPT[k]] || ""))).size > 1);
-    const missing = (["menge", ...differing] as const).filter((k) => p[k] === undefined);
-    return missing.length ? [`${link} (${missing.join(", ")})`] : [];
-  });
-  if (unclear.length) {
-    return `Mehrere Positionen am Entwurf tragen dieselbe Verknüpfung, dann braucht jede davon eine menge und alle Angaben, in denen sie sich bisher unterscheiden. Es fehlt bei: ${[...new Set(unclear)].join(", ")}. Es wurde nichts geändert. rechnung_anzeigen nennt die bisherigen Werte. Was dort fehlt, ist leer: rabatt und steuer_satz dann mit 0 angeben, produkt und steuer_name mit "".`;
-  }
   return ps.map((p) => {
-    const old = before.get(linkOf(p.aufgabe_id, p.ausgabe_id))?.shift();
+    const old = before.get(linkOf(p.aufgabe_id, p.ausgabe_id));
     if (!old) return lineItems([{ ...p, menge: p.menge ?? 1 }])[0]!;
     // Nur Angegebenes ersetzen, alles andere bleibt, zum Beispiel der Typ „Aufgabe“ und die Steuer.
     const changes = {
@@ -172,7 +159,7 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
       `${kind}_entwurf_aendern`,
       {
         title: `${label} ändern`,
-        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein, mehrere mit derselben ID in derselben Reihenfolge und jede mit menge und allen Angaben, in denen sie sich unterscheiden (z. B. rabatt, 0 für keinen). Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
+        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein. Tragen am Entwurf mehrere Positionen dieselbe ID, geht das nur in der Weboberfläche. Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
         inputSchema: {
           [`${kind}_id`]: id,
           ...documentFields,
