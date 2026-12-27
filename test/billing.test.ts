@@ -49,6 +49,11 @@ describe("selectBillable", () => {
     expect(one(task("t", [at("2026-12-31T21:00:00Z", 2 * 3600)]), "2026-12-31").billable).toHaveLength(1);
   });
 
+  it("zählt auch nicht abrechenbare Zeiten nach dem Stichtag", () => {
+    const t = task("t", [at("2026-12-30T08:00:00Z", 3600), at("2027-01-04T08:00:00Z", 2 * 3600, false)]);
+    expect(reason(t, "2026-12-31")).toBe("Hat Zeiten nach dem 2026-12-31: 1,00 h davor, 2,00 h danach.");
+  });
+
   it("trennt gültige Rechnungen von stornierten, rückgängig gemachten und gelöschten", () => {
     const log = [at(DAY, 3600)];
     for (const status_id of ["1", "2", "3", "4"]) expect(one(task("t", log, withInvoice({ status_id })))).toMatchObject({ billable: [], released: [], billed: [{}] });
@@ -72,6 +77,9 @@ describe("servicePeriod", () => {
     expect(period([at("2026-11-30T21:00:00Z", 2 * 3600)])).toBe("30.11.2026");
     expect(period([at("2026-11-30T23:30:00Z", 60)])).toBe("01.12.2026");
     expect(period([at(DAY, 60), at("2026-12-05T08:00:00Z", 60, false)])).toBe("10.11.2026");
+  });
+  it("lässt Einträge ohne Dauer weg", () => {
+    expect(period([at("2026-11-02T08:00:00Z", 0), at(DAY, 60), at("2026-12-05T08:00:00Z", -60)])).toBe("10.11.2026");
   });
 });
 

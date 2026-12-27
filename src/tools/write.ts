@@ -29,6 +29,7 @@ const linkedPosition = position.extend({
   // Mehr als beim Anlegen, denn hier kommen auch lange Aufgabenbeschreibungen aus der Weboberfläche unverändert zurück.
   text: text(20_000).describe("Beschreibung der Leistung"),
   menge: z.number().positive().max(1_000_000).optional().describe("Ohne Angabe bleibt die Menge einer verknüpften Position, sonst 1"),
+  rabatt: position.shape.rabatt.describe("Rabatt in Prozent. Ohne Angabe oder mit dem Wert aus rechnung_anzeigen bleibt der Rabatt einer verknüpften Position, auch ein Betragsrabatt"),
   aufgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
   ausgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
 });
@@ -88,14 +89,16 @@ function relinkedItems(current: Ninja[], ps: LinkedPosition[]): Ninja[] | string
   return ps.map((p) => {
     const old = before.get(linkOf(p.aufgabe_id, p.ausgabe_id));
     if (!old) return lineItems([{ ...p, menge: p.menge ?? 1 }])[0]!;
+    // rechnung_anzeigen nennt nicht, ob der Rabatt Prozent oder Betrag ist. Derselbe Wert lässt ihn deshalb, wie er ist.
+    const rabatt = p.rabatt === Number(old.discount) ? undefined : p.rabatt;
     // Nur Angegebenes ersetzen, alles andere bleibt, zum Beispiel der Typ „Aufgabe“ und die Steuer.
     const changes = {
       notes: p.text,
       cost: p.preis,
       quantity: p.menge,
       product_key: p.produkt,
-      discount: p.rabatt,
-      is_amount_discount: p.rabatt === undefined ? undefined : false,
+      discount: rabatt,
+      is_amount_discount: rabatt === undefined ? undefined : false,
       tax_name1: p.steuer_name,
       tax_rate1: p.steuer_satz,
     };

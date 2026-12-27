@@ -142,7 +142,7 @@ describe("abrechnung_vorschau", () => {
     });
     expect(calls.map((x) => x.url.pathname)).toEqual(["/api/v1/projects/p1", "/api/v1/tasks"]);
     expect(calls[0]!.url.searchParams.get("include")).toBe("client");
-    expect(Object.fromEntries(calls[1]!.url.searchParams)).toMatchObject({ project_tasks: "p1", status: "active,archived", include: "client,project,status,invoice" });
+    expect(Object.fromEntries(calls[1]!.url.searchParams)).toMatchObject({ project_tasks: "p1", status: "active,archived", include: "client,project,status,invoice", sort: "id|asc" });
     expect(writes()).toEqual([]);
   });
 
@@ -154,7 +154,9 @@ describe("abrechnung_vorschau", () => {
 
   it("nennt bei einer gelöschten Rechnung das Löschen als Grund, nicht ihren Status", async () => {
     tasks = [task("alt2", [log("2026-10-05", 4)], { invoice_id: "r3" })];
-    expect((await call("abrechnung_vorschau", { projekt_id: "p1" })).data.neu_abrechenbar).toMatchObject([{ rechnung_id: "r3", grund: "gelöscht", stunden: 4 }]);
+    const released = (await call("abrechnung_vorschau", { projekt_id: "p1" })).data.neu_abrechenbar;
+    expect(released).toMatchObject([{ rechnung_id: "r3", grund: "gelöscht", stunden: 4 }]);
+    expect(released[0]).not.toHaveProperty("hinweis"); // r3 hat keine Positionen ohne Aufgabe
   });
 
   it("trennt die Aufgaben mehrerer nicht mehr gültiger Rechnungen", async () => {
@@ -205,6 +207,11 @@ describe("rechnung_aus_zeiten_anlegen", () => {
   it("übernimmt einen angegebenen Leistungszeitraum und zählt doppelte IDs einmal", async () => {
     await call("rechnung_aus_zeiten_anlegen", { ...args, aufgabe_ids: ["t1", "t1"], leistungszeitraum: "November 2026" });
     expect(writes()[0]!.body).toMatchObject({ custom_value1: "November 2026", line_items: [{ task_id: "t1" }] });
+  });
+
+  it.each([["leeren", ""], ["nur aus Leerzeichen bestehenden", "  "]])("lehnt einen %s Leistungszeitraum ab", async (_, leistungszeitraum) => {
+    expect((await call("rechnung_aus_zeiten_anlegen", { ...args, leistungszeitraum })).isError).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   it("rechnet Zeit einer stornierten Rechnung ab, wenn die Aufgabe genannt ist", async () => {

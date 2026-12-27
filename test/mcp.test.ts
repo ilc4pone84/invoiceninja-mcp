@@ -33,6 +33,10 @@ const invoices: Record<string, Record<string, unknown>> = {
       { type_id: "2", notes: "Umsetzung", quantity: 1, cost: 60, task_id: "t1", expense_id: "" },
     ],
   },
+  amount1: {
+    id: "amount1", number: "", client_id: "c1", status_id: "1", amount: 950, balance: 0, private_notes: "alt",
+    line_items: [{ type_id: "2", notes: "Konzept", quantity: 10, cost: 100, discount: 50, is_amount_discount: true, task_id: "t1", expense_id: "" }],
+  },
   sent1: { id: "sent1", number: "R-1", client_id: "c1", status_id: "2", amount: 200, balance: 200, due_date: "2026-01-01" },
 };
 
@@ -183,6 +187,16 @@ describe("MCP über HTTP", () => {
     expect((calls.find((x) => x.method === "PUT")!.body!.line_items as unknown[])[1]).toMatchObject({
       task_id: "t1", quantity: 12.5, product_key: "WEB", discount: 10, is_amount_discount: false, tax_name1: "MwSt.", tax_rate1: 19,
     });
+    await c.close();
+  });
+
+  it.each([
+    ["behält einen Betragsrabatt, wenn sein Wert unverändert zurückkommt", 50, true],
+    ["macht aus einem Betragsrabatt bei neuem Wert einen Prozentrabatt", 20, false],
+  ])("%s", async (_, rabatt, is_amount_discount) => {
+    const c = await client();
+    await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "amount1", positionen: [{ text: "neu", menge: 10, preis: 100, rabatt, aufgabe_id: "t1" }] } });
+    expect(calls.find((x) => x.method === "PUT")!.body!.line_items).toMatchObject([{ notes: "neu", discount: rabatt, is_amount_discount }]);
     await c.close();
   });
 
