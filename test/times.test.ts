@@ -209,7 +209,7 @@ describe("aufgaben_auflisten", () => {
   });
 
   it("weist auf eine unvollständige Liste laufender Timer hin", async () => {
-    pages = [Array.from({ length: 5000 }, () => tasks.t1!)];
+    pages = [Array.from({ length: 5000 }, () => tasks.t1!), [tasks.t1!]];
     const r = await call("aufgaben_auflisten", { stand: "laeuft" });
     expect(r.data.hinweise).toEqual(["Mehr als 5000 Aufgaben, Liste unvollständig"]);
   });
@@ -261,9 +261,31 @@ describe("stunden_auswerten", () => {
   });
 
   it("weist auf unvollständige Summen hin", async () => {
-    pages = [Array.from({ length: 5000 }, () => tasks.t1!)];
+    pages = [Array.from({ length: 5000 }, () => tasks.t1!), [tasks.t1!]];
     const r = await call("stunden_auswerten", december);
     expect(r.data.hinweise).toEqual(["Mehr als 5000 Aufgaben, Summen unvollständig"]);
+  });
+
+  it("meldet genau 5000 Aufgaben als vollständig", async () => {
+    pages = [Array.from({ length: 5000 }, () => tasks.t1!)];
+    expect((await call("stunden_auswerten", december)).data).not.toHaveProperty("hinweise");
+  });
+
+  it("erklärt offene Stunden von Aufgaben mit stornierter Rechnung", async () => {
+    const day = ts("2026-12-10T08:00:00Z");
+    pages = [[tasks.t1!, task("storno", { invoice_id: "r1", invoice: { id: "r1", status_id: "5" }, time_log: log([day, day + 4 * 3600]) })]];
+    const { data } = await call("stunden_auswerten", december);
+    expect(data.gesamt.offen.stunden).toBe(6);
+    expect(data.hinweise).toEqual([expect.stringMatching(/^1 Aufgaben mit 4 Stunden zählen als offen, .* unter 'mit_rechnung'/)]);
+  });
+
+  it("begrenzt den Zeitraum mit klarer Meldung", async () => {
+    for (const args of [{ von: "2026-01-01", bis: "9999-12-31" }, { von: "0001-01-01", bis: "2026-12-31" }]) {
+      const r = await call("stunden_auswerten", args);
+      expect(r).toMatchObject({ isError: true, text: "Der Zeitraum muss zwischen 1970-01-01 und 2999-12-31 liegen." });
+    }
+    expect(calls).toEqual([]);
+    expect((await call("stunden_auswerten", { von: "1970-01-01", bis: "2999-12-31" })).data.gesamt.gesamt).toBe(3.5);
   });
 
   it("lehnt einen verdrehten Zeitraum und ein falsches Datum ab", async () => {
@@ -301,12 +323,12 @@ describe("stunden_auswerten", () => {
     }
   });
 
-  it("nennt bei teils fehlendem Satz den Betrag der Stunden mit Satz", async () => {
+  it("nennt bei teils fehlendem Satz den Betrag und die Stunden, die darin fehlen", async () => {
     const day = ts("2026-12-10T08:00:00Z");
     const mixed = (id: string, h: number, rate: number) => task(id, { rate, project: { ...project, task_rate: 0 }, time_log: log([day, day + h * 3600]) });
     pages = [[mixed("mit", 2, 100), mixed("ohne", 1, 0)]];
     const [p] = (await call("stunden_auswerten", december)).data.projekte;
-    expect(p.offen).toEqual({ stunden: 3, betrag: 200 });
+    expect(p.offen).toEqual({ stunden: 3, betrag: 200, davon_ohne_satz: 1 });
     expect(p.stunden_ohne_satz).toEqual({ stunden: 1, betrag: "Standardsatz, nicht berechnet" });
   });
 

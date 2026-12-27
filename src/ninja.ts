@@ -102,7 +102,7 @@ export class NinjaClient {
       const res = await this.get<ListResponse<T>>(path, { ...query, per_page: perPage, page });
       items.push(...res.data);
       const totalPages = res.meta?.pagination?.total_pages ?? 1;
-      if (items.length >= maxItems) return { items: items.slice(0, maxItems), truncated: true };
+      if (items.length >= maxItems) return { items: items.slice(0, maxItems), truncated: items.length > maxItems || page < totalPages };
       if (page >= totalPages || res.data.length === 0) return { items, truncated: false };
     }
   }

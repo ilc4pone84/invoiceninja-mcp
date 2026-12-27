@@ -50,10 +50,15 @@ function summary(t: Ninja, zone: string, now: number) {
   };
 }
 
+// Grenzen für stunden_auswerten. LAST_DAY ist auch in read.ts das offene Ende eines Zeitraums.
+const FIRST_DAY = "1970-01-01";
+const LAST_DAY = "2999-12-31";
 const NO_RATE = "Standardsatz, nicht berechnet";
 
 function sum(s: Sum) {
-  return { stunden: hours(s.seconds), betrag: s.seconds > 0 && s.unrated === s.seconds ? NO_RATE : f.round2(s.amount) };
+  if (s.seconds > 0 && s.unrated === s.seconds) return { stunden: hours(s.seconds), betrag: NO_RATE };
+  // Nur teils mit Satz: Der Betrag ist zu niedrig, deshalb die fehlenden Stunden dazu nennen.
+  return { stunden: hours(s.seconds), betrag: f.round2(s.amount), davon_ohne_satz: s.unrated ? hours(s.unrated) : undefined };
 }
 
 function totals(t: Totals) {
@@ -211,6 +216,7 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
     },
     async ({ von, bis, projekt_id, kunde_id }) => {
       if (bis < von) return f.errorResult("'bis' liegt vor 'von'.");
+      if (von < FIRST_DAY || bis > LAST_DAY) return f.errorResult(`Der Zeitraum muss zwischen ${FIRST_DAY} und ${LAST_DAY} liegen.`);
       const from = dayStart(von, zone);
       const to = dayEnd(bis, zone);
       // Der Zeitraumfilter von Invoice Ninja sieht nur den ersten Eintrag einer Aufgabe. Deshalb alle laden und selbst schneiden.
@@ -227,6 +233,8 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
         s.noProject.tasks && `${s.noProject.tasks} Aufgaben ohne Projekt mit ${hours(s.noProject.seconds)} Stunden sind nicht in den Summen. Bitte einem Projekt zuordnen.`,
         s.unreadable.length && `Zeiten unlesbar, nicht in den Summen: ${names(s.unreadable)}`,
         s.unknown.tasks && `${s.unknown.tasks} Aufgaben mit ${hours(s.unknown.seconds)} Stunden haben eine Rechnung, die der Server nicht sehen darf. Sie stehen unter 'stand_unbekannt' und zählen in 'gesamt' und im Kontingent mit.`,
+        s.released.tasks &&
+          `${s.released.tasks} Aufgaben mit ${hours(s.released.seconds)} Stunden zählen als offen, weil ihre Rechnung storniert, rückgängig gemacht oder gelöscht ist. 'aufgaben_auflisten' zeigt sie unter 'mit_rechnung', nicht unter 'offen'.`,
         truncated && "Mehr als 5000 Aufgaben, Summen unvollständig",
       ].filter(Boolean);
       return f.result({
