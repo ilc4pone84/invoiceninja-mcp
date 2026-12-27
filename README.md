@@ -8,7 +8,7 @@ MCP-Server für Invoice Ninja v5 auf olav. Claude liest Kunden, Projekte, Rechnu
 |---|---|
 | alles lesen außer PDFs und Dokumenten | löschen (außer einzelnen Zeiteinträgen), archivieren |
 | Rechnungs- und Angebotsentwürfe anlegen und ändern, solange Entwurf | per Mail versenden, als versendet oder bezahlt markieren |
-| Ausgaben erfassen, Kunden anlegen, Projekte anlegen und ändern | Nicht-Entwürfe ändern, Zahlungen anlegen |
+| Ausgaben erfassen, Kunden anlegen, Projekte anlegen und ändern | Nicht-Entwürfe ändern, Positionen eines Rechnungsentwurfs mit verknüpften Aufgaben ersetzen, Zahlungen anlegen |
 | Zeiten in einer neuen oder vorhandenen Aufgabe nachtragen, einzelne Zeiteinträge korrigieren und entfernen, einen Timer starten und stoppen | Aufgaben mit verknüpfter Rechnung ändern, auch bei Entwurf oder Storno |
 
 Durchgesetzt an drei Stellen: Es gibt keine solchen Werkzeuge. Der API-Client lässt nur eine feste Liste von Methoden und Pfaden zu, ohne Query-Parameter beim Schreiben ([src/ninja.ts](src/ninja.ts)). Der Invoice-Ninja-Benutzer `mcp` hat kein Löschrecht.
