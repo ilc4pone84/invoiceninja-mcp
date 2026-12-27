@@ -50,19 +50,23 @@ function summary(t: Ninja, zone: string, now: number) {
   };
 }
 
+export function entryDetail(e: Entry, zone: string, now: number) {
+  return {
+    beginn: toLocal(e.start, zone),
+    ende: e.end === null ? "läuft" : toLocal(e.end, zone),
+    stunden: hours(seconds(e, now)),
+    text: e.text || undefined,
+    abrechenbar: e.billable,
+  };
+}
+
 /** Aufgabe mit jedem Zeiteintrag. Unlesbare Zeiten stehen als Fehler darin und werfen nicht. */
 export function taskDetail(t: Ninja, zone: string, now: number) {
   return {
     ...summary(t, zone, now),
     archiviert: Boolean(t.archived_at) || undefined,
     geloescht: Boolean(t.is_deleted) || undefined,
-    eintraege: times(t, zone, now).entries.map((e) => ({
-      beginn: toLocal(e.start, zone),
-      ende: e.end === null ? "läuft" : toLocal(e.end, zone),
-      stunden: hours(seconds(e, now)),
-      text: e.text || undefined,
-      abrechenbar: e.billable,
-    })),
+    eintraege: times(t, zone, now).entries.map((e) => entryDetail(e, zone, now)),
   };
 }
 

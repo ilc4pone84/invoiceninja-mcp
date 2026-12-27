@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkEntry, insertEntry, localToUnix, sameLog, serializeLog } from "../src/timeedit.js";
+import { changeEntry, checkEntry, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog } from "../src/timeedit.js";
 
 const BERLIN = "Europe/Berlin";
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -84,5 +84,60 @@ describe("sameLog", () => {
     expect(sameLog([entry], [{ ...entry }])).toBe(true);
     for (const other of [{ start: 99 }, { end: null }, { text: "b" }, { billable: false }]) expect(sameLog([entry], [{ ...entry, ...other }])).toBe(false);
     expect(sameLog([entry], [])).toBe(false);
+  });
+});
+
+describe("findStart", () => {
+  it.each([
+    ["mit Versatz", "2026-12-23T14:03:27+01:00", "2026-12-23T13:03:27Z"],
+    ["mit fremdem Versatz", "2026-12-23T13:03:27Z", "2026-12-23T13:03:27Z"],
+    ["Ortszeit", "2026-12-23T14:03:27", "2026-12-23T13:03:27Z"],
+    ["doppelte Stunde, Sommerzeit", "2026-10-25T02:30:00+02:00", "2026-10-25T00:30:00Z"],
+    ["doppelte Stunde, Winterzeit", "2026-10-25T02:30:00+01:00", "2026-10-25T01:30:00Z"],
+  ])("liest den Beginn: %s", (_, beginn, utc) => {
+    expect(findStart(beginn, BERLIN)).toBe(ts(utc));
+  });
+  it("verlangt in der doppelten Stunde den Versatz und nennt beide Möglichkeiten", () => {
+    expect(() => findStart("2026-10-25T02:30", BERLIN)).toThrow(/mit Versatz angeben: 2026-10-25T02:30:00\+02:00 oder 2026-10-25T02:30:00\+01:00/);
+  });
+  it.each(["2026-02-30T09:00+01:00", "2026-02-30T09:00"])("%s gibt es nicht", (beginn) => {
+    expect(() => findStart(beginn, BERLIN)).toThrow(/gibt es nicht/);
+  });
+});
+
+describe("changeEntry und removeEntry", () => {
+  const a = { start: 100, end: 200, text: "a", billable: true };
+  const b = { start: 300, end: 400, text: "b", billable: false };
+  const running = { start: 500, end: null, text: "c", billable: true };
+  const all = [a, b, running];
+
+  it("ersetzt nur diesen Eintrag und sortiert neu", () => {
+    const next = { ...a, start: 420, end: 480 };
+    expect(changeEntry(all, a, next, 1000)).toEqual([b, next, running]);
+  });
+  it("vergleicht nicht mit der alten Fassung des Eintrags", () => {
+    const next = { ...a, start: 150, end: 250 };
+    expect(changeEntry(all, a, next, 1000)).toEqual([next, b, running]);
+  });
+  it.each([
+    ["Überschneidung", { end: 301 }, /überschneidet/],
+    ["Ende vor Beginn", { start: 200 }, /nach dem Beginn/],
+    ["Zukunft", { start: 600, end: 1001 }, /Zukunft/],
+  ])("lehnt ab: %s", (_, wrong, message) => {
+    expect(() => changeEntry([a, b], a, { ...a, ...wrong }, 1000)).toThrow(message);
+  });
+  it("ändert den Text auch bei einem Eintrag, dessen Zeiten nicht mehr durchgingen", () => {
+    const odd = { ...b, end: b.start };
+    expect(changeEntry([a, odd], odd, { ...odd, text: "neu" }, 1000)).toEqual([a, { ...odd, text: "neu" }]);
+  });
+  it("ändert Beginn und Text eines laufenden Eintrags, setzt aber kein Ende", () => {
+    const next = { ...running, start: 450, text: "neu" };
+    expect(changeEntry(all, running, next, 1000)).toEqual([a, b, next]);
+    expect(() => changeEntry(all, running, { ...running, end: 600 }, 1000)).toThrow(/läuft noch.*Stoppen/);
+  });
+  it("entfernt genau einen Eintrag, auch den letzten, aber keinen laufenden", () => {
+    expect(removeEntry(all, a)).toEqual([b, running]);
+    expect(removeEntry([a], a)).toEqual([]);
+    expect(() => removeEntry(all, running)).toThrow(/läuft noch.*Stoppen/);
   });
 });

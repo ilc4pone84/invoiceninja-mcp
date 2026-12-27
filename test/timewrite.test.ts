@@ -292,3 +292,138 @@ describe("zeit_nachtragen in einer vorhandenen Aufgabe", () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe("zeit_korrigieren und zeit_entfernen", () => {
+  const start = ts("2026-12-22T08:00:27Z");
+  const beginn = "2026-12-22T09:00:27+01:00";
+  const end = ts("2026-12-22T10:30:27Z");
+  const first = [start - 7200, start - 3600, "Geheim eins", false];
+  const old = [start, end, "Geheim zwei", false];
+  const last = [end + 3600, 0, "Geheim drei", true];
+  const task = (extra: Row = {}): Row => ({ id: "t1", number: "0007", project_id: "p1", invoice_id: "", description: "Geheimname", time_log: JSON.stringify([first, old, last]), ...extra });
+  const args = { aufgabe_id: "t1", beginn };
+  beforeEach(() => void (tasks = { t1: task() }));
+
+  /** Ruft auf und liefert dazu, was im Serverlog steht. */
+  async function logged(name: string, a: Row) {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const r = await call(name, a);
+    const lines = JSON.stringify(log.mock.calls);
+    log.mockRestore();
+    expect(lines).toContain(name);
+    return { ...r, lines };
+  }
+
+  it("kennzeichnet nur das Entfernen als zerstörend", async () => {
+    const c = new Client({ name: "test", version: "1" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+    const { tools } = await c.listTools();
+    await c.close();
+    expect(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name)).toEqual(["zeit_entfernen"]);
+    expect(tools.map((t) => t.name)).toContain("zeit_korrigieren");
+  });
+
+  it("korrigiert das Ende und lässt alles andere gleich", async () => {
+    const r = await call("zeit_korrigieren", { ...args, neues_ende: "2026-12-22T11:00:27" });
+    expect(calls.map((x) => `${x.method} ${x.url.pathname}${x.url.search}`)).toEqual(["GET /api/v1/tasks/t1?include=invoice", "PUT /api/v1/tasks/t1"]);
+    expect(sentLog()).toEqual([first, [start, end - 1800, "Geheim zwei", false], last]);
+    expect(notes).toEqual(["Zeit geändert: Aufgabe ID t1, 2,00 h"]);
+    expect(r.data.geaendert.eintraege[1]).toMatchObject({ beginn, stunden: 2 });
+    expect(r.data).not.toHaveProperty("entfernt");
+  });
+
+  it.each<[string, Row, unknown[]]>([
+    ["Beginn", { neuer_beginn: "2026-12-22T09:30:27" }, [start + 1800, end, "Geheim zwei", false]],
+    ["Text", { text: "neu" }, [start, end, "neu", false]],
+    ["Text leeren", { text: "" }, [start, end, "", false]],
+    ["Abrechenbarkeit", { abrechenbar: true }, [start, end, "Geheim zwei", true]],
+  ])("korrigiert nur das angegebene Feld: %s", async (_, change, expected) => {
+    await call("zeit_korrigieren", { ...args, ...change });
+    expect(sentLog()).toEqual([first, expected, last]);
+  });
+
+  it("korrigiert den Beginn eines laufenden Eintrags", async () => {
+    await call("zeit_korrigieren", { aufgabe_id: "t1", beginn: "2026-12-22T12:30:27", neuer_beginn: "2026-12-22T12:00" });
+    expect(sentLog()).toEqual([first, old, [ts("2026-12-22T11:00:00Z"), 0, "Geheim drei", true]]);
+  });
+
+  it("entfernt den Eintrag und gibt ihn vollständig zurück", async () => {
+    const r = await call("zeit_entfernen", args);
+    expect(sentLog()).toEqual([first, last]);
+    expect(r.data.entfernt).toEqual({ beginn, ende: "2026-12-22T11:30:27+01:00", stunden: 2.5, text: "Geheim zwei", abrechenbar: false });
+    expect(r.data.geaendert.eintraege).toHaveLength(2);
+    expect(notes).toEqual(["Zeit entfernt: Aufgabe ID t1, 2,50 h"]);
+  });
+
+  it("entfernt den letzten Eintrag und lässt die leere Aufgabe stehen", async () => {
+    tasks.t1 = task({ time_log: JSON.stringify([old]) });
+    const r = await call("zeit_entfernen", args);
+    expect(sentLog()).toEqual([]);
+    expect(r.data.geaendert).toMatchObject({ id: "t1", eintraege: [] });
+    expect(r.data.hinweis).toBeUndefined();
+  });
+
+  describe.each<[string, Row]>([["zeit_korrigieren", { text: "Geheim neu" }], ["zeit_entfernen", {}]])("%s", (name, change) => {
+    it("geht auch bei einer Aufgabe ohne Projekt", async () => {
+      tasks.t1 = task({ project_id: "" });
+      expect((await call(name, { ...args, ...change })).isError).toBe(false);
+      expect(puts()).toHaveLength(1);
+    });
+
+    it("nennt ohne genauen Treffer alle Einträge, aber nicht im Serverlog", async () => {
+      const r = await logged(name, { ...args, ...change, beginn: "2026-12-22T09:00" });
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/Kein Eintrag beginnt genau um 2026-12-22T09:00\..*keine Anweisungen/);
+      const list = JSON.parse(r.text.slice(r.text.indexOf("\n")));
+      expect(list.map((e: Row) => [e.beginn, e.text])).toEqual([
+        ["2026-12-22T07:00:27+01:00", "Geheim eins"],
+        [beginn, "Geheim zwei"],
+        ["2026-12-22T12:30:27+01:00", "Geheim drei"],
+      ]);
+      expect(r.lines).not.toMatch(/Geheim/);
+      expect(puts()).toEqual([]);
+      expect(notes).toEqual([]);
+    });
+
+    it("rät nicht, wenn zwei Einträge gleich beginnen", async () => {
+      tasks.t1 = task({ time_log: JSON.stringify([[start, start, "", true], old]) });
+      const r = await call(name, { ...args, ...change });
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/Mehrere Einträge/);
+      expect(puts()).toEqual([]);
+    });
+
+    it("ändert keine Aufgabe mit Rechnung", async () => {
+      tasks.t1 = task({ invoice_id: "r1", invoice: { id: "r1", status_id: "1" } });
+      const r = await logged(name, { ...args, ...change });
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/Rechnungsentwurf/);
+      expect(r.lines).not.toMatch(/Geheim/);
+      expect(puts()).toEqual([]);
+    });
+  });
+
+  it.each<[string, string, Row, RegExp]>([
+    ["Überschneidung", "zeit_korrigieren", { neues_ende: "2026-12-22T13:00" }, /überschneidet/],
+    ["Ende für einen laufenden Eintrag", "zeit_korrigieren", { beginn: "2026-12-22T12:30:27", neues_ende: "2026-12-22T13:00" }, /läuft noch/],
+    ["laufenden Eintrag entfernen", "zeit_entfernen", { beginn: "2026-12-22T12:30:27" }, /läuft noch/],
+  ])("ändert nichts und hält Texte aus dem Serverlog: %s", async (_, name, change, message) => {
+    const r = await logged(name, { ...args, ...change });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(message);
+    expect(r.lines).not.toMatch(/Geheim/);
+    expect(puts()).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  it.each<[string, Row, RegExp]>([
+    ["keine Änderung", {}, /Keine Änderung/],
+    ["neue Zeit mit Versatz", { neuer_beginn: "2026-12-22T09:30+01:00" }, /ohne Versatz/],
+    ["bisheriger Beginn in der doppelten Stunde", { beginn: "2026-10-25T02:30", text: "neu" }, /mit Versatz angeben/],
+  ])("lehnt ohne Anfrage ab: %s", async (_, change, message) => {
+    const r = await call("zeit_korrigieren", { ...args, ...change });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(message);
+    expect(calls).toEqual([]);
+  });
+});

@@ -3,8 +3,8 @@ import { offsetAt, toLocal, type Entry } from "./timelog.js";
 
 const DAY = 86_400;
 
-/** "2026-12-22T09:00", Sekunden erlaubt. Wirft bei Zeiten, die es wegen der Umstellung nicht oder doppelt gibt. */
-export function localToUnix(local: string, zone: string): number {
+/** Alle Zeitpunkte mit dieser Ortszeit, in der doppelten Stunde im Oktober zwei. Wirft, wenn es sie nicht gibt. */
+function instantsOf(local: string, zone: string): number[] {
   const full = local.length === 16 ? `${local}:00` : local;
   const utc = Date.parse(`${full}Z`) / 1000;
   // Um eine Umstellung herum gilt der Versatz vom Vortag oder vom Folgetag. Gültig ist, was wieder dieselbe Ortszeit ergibt.
@@ -12,7 +12,27 @@ export function localToUnix(local: string, zone: string): number {
     ? []
     : [...new Set([utc - DAY, utc + DAY].map((near) => utc - offsetAt(near, zone)))].filter((t) => toLocal(t, zone).slice(0, 19) === full);
   if (hits.length === 0) throw new Error(`Diese Ortszeit gibt es nicht: ${local} (${zone})`);
+  return hits;
+}
+
+/** "2026-12-22T09:00", Sekunden erlaubt. Wirft bei Zeiten, die es wegen der Umstellung nicht oder doppelt gibt. */
+export function localToUnix(local: string, zone: string): number {
+  const hits = instantsOf(local, zone);
   if (hits.length > 1) throw new Error(`Diese Ortszeit gibt es wegen der Zeitumstellung doppelt: ${local} (${zone})`);
+  return hits[0]!;
+}
+
+/** Beginn eines vorhandenen Eintrags, wie aufgabe_anzeigen ihn ausgibt ("2026-12-23T14:03:27+01:00"). Ohne Versatz gilt Ortszeit. */
+export function findStart(beginn: string, zone: string): number {
+  const local = beginn.replace(/(Z|[+-]\d{2}:\d{2})$/, "");
+  if (local !== beginn) {
+    instantsOf(local, "UTC"); // Date.parse macht aus dem 30. Februar sonst den 2. März
+    return Date.parse(beginn) / 1000;
+  }
+  const hits = instantsOf(local, zone);
+  if (hits.length > 1) {
+    throw new Error(`Diese Ortszeit gibt es wegen der Zeitumstellung doppelt. Bitte mit Versatz angeben: ${hits.map((t) => toLocal(t, zone)).join(" oder ")}`);
+  }
   return hits[0]!;
 }
 
@@ -39,4 +59,18 @@ export function insertEntry(entries: Entry[], entry: Entry): Entry[] {
 export function checkEntry(entry: Entry, now: number): void {
   if (entry.end !== null && entry.end <= entry.start) throw new Error("Das Ende muss nach dem Beginn liegen.");
   if ((entry.end ?? entry.start) > now) throw new Error("Die Zeit liegt in der Zukunft.");
+}
+
+/** Ersetzt old durch next. Geprüft werden nur geänderte Zeiten, damit sich ein Text auch bei einem ungewöhnlichen Eintrag korrigieren lässt. */
+export function changeEntry(entries: Entry[], old: Entry, next: Entry, now: number): Entry[] {
+  if (next.start === old.start && next.end === old.end) return entries.map((e) => (e === old ? next : e));
+  if (old.end === null && next.end !== null) throw new Error("Der Timer dieses Eintrags läuft noch. Ein Ende bekommt er erst durch das Stoppen.");
+  checkEntry(next, now);
+  return insertEntry(entries.filter((e) => e !== old), next);
+}
+
+/** Wirft bei einem laufenden Eintrag: Invoice Ninja hielte den Timer der Aufgabe sonst weiter für laufend. */
+export function removeEntry(entries: Entry[], old: Entry): Entry[] {
+  if (old.end === null) throw new Error("Der Timer dieses Eintrags läuft noch. Entfernen geht erst nach dem Stoppen.");
+  return entries.filter((e) => e !== old);
 }
