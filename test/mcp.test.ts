@@ -19,7 +19,12 @@ const invoices: Record<string, Record<string, unknown>> = {
   draft1: { id: "draft1", number: "", client_id: "c1", status_id: "1", amount: 100, balance: 0, private_notes: "alt", line_items: [] },
   linked1: {
     id: "linked1", number: "", client_id: "c1", status_id: "1", amount: 100, balance: 0, private_notes: "alt",
-    line_items: [{ notes: "Pauschale", task_id: "" }, { notes: "Startseite", task_id: "t1" }],
+    custom_value1: "November 2026",
+    line_items: [
+      { type_id: "1", notes: "Pauschale", quantity: 1, cost: 40, task_id: "", expense_id: "" },
+      { type_id: "2", tax_id: "2", notes: "Startseite", quantity: 12.5, cost: 80, task_id: "t1", expense_id: "" },
+      { type_id: "1", notes: "Fahrtkosten", quantity: 1, cost: 20, task_id: "", expense_id: "e1" },
+    ],
   },
   sent1: { id: "sent1", number: "R-1", client_id: "c1", status_id: "2", amount: 200, balance: 200, due_date: "2026-01-01" },
 };
@@ -112,12 +117,13 @@ describe("MCP über HTTP", () => {
     const c = await client();
     await c.callTool({
       name: "rechnung_entwurf_anlegen",
-      arguments: { kunde_id: "c1", positionen: [{ text: "Beratung", menge: 2, preis: 50, steuer_name: "MwSt.", steuer_satz: 19 }] },
+      arguments: { kunde_id: "c1", leistungszeitraum: "November 2026", positionen: [{ text: "Beratung", menge: 2, preis: 50, steuer_name: "MwSt.", steuer_satz: 19 }] },
     });
     const post = calls.find((x) => x.method === "POST")!;
     expect(post.url.pathname).toBe("/api/v1/invoices");
     expect(post.url.search).toBe("");
     expect(post.body!.client_id).toBe("c1");
+    expect(post.body!.custom_value1).toBe("November 2026");
     expect(post.body!.private_notes).toMatch(/^Angelegt von Claude/);
     expect((post.body!.line_items as Array<Record<string, unknown>>)[0]).toMatchObject({ notes: "Beratung", quantity: 2, cost: 50, tax_rate1: 19 });
     expect(post.body).not.toHaveProperty("status_id");
@@ -140,21 +146,47 @@ describe("MCP über HTTP", () => {
     await c.close();
   });
 
-  it("ersetzt Positionen nur, wenn keine Aufgabe am Rechnungsentwurf hängt", async () => {
+  const linked = [
+    { text: "Pauschale neu", preis: 50 },
+    { text: "Startseite, gekürzt", preis: 90, aufgabe_id: "t1" },
+    { text: "Fahrt", menge: 1, preis: 20, ausgabe_id: "e1" },
+  ];
+
+  it("ändert Positionen und behält Verknüpfungen, Menge und übrige Felder", async () => {
     const c = await client();
-    const positionen = [{ text: "Beratung", menge: 2, preis: 50 }];
-    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", faellig: "2026-12-31", positionen } });
+    const shown = text(await c.callTool({ name: "rechnung_anzeigen", arguments: { rechnung_id: "linked1" } }));
+    expect(shown).toContain('"aufgabe_id": "t1"');
+    expect(shown).toContain('"ausgabe_id": "e1"');
+    expect(shown).toContain('"leistungszeitraum": "November 2026"');
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", positionen: linked } });
+    expect(r.isError).toBeFalsy();
+    const items = calls.find((x) => x.method === "PUT")!.body!.line_items as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ type_id: "1", notes: "Pauschale neu", quantity: 1, cost: 50 });
+    expect(items[0]).not.toHaveProperty("task_id");
+    expect(items[1]).toEqual({ type_id: "2", tax_id: "2", notes: "Startseite, gekürzt", quantity: 12.5, cost: 90, task_id: "t1", expense_id: "" });
+    expect(items[2]).toMatchObject({ notes: "Fahrt", quantity: 1, cost: 20, expense_id: "e1" });
+    await c.close();
+  });
+
+  it.each([
+    ["fehlt", linked.slice(0, 2), "Es fehlen: Ausgabe e1."],
+    ["neu ist", [...linked, { text: "x", preis: 1, aufgabe_id: "t9" }], "Nicht am Entwurf: Aufgabe t9."],
+    ["doppelt ist", [...linked, linked[1]!], "Doppelt: Aufgabe t1."],
+  ])("ändert nichts, wenn eine Verknüpfung %s", async (_, positionen, message) => {
+    const c = await client();
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", positionen } });
     expect(r.isError).toBe(true);
-    expect(text(r)).toBe("Am Entwurf hängen Aufgaben. Positionen bitte in der Weboberfläche ändern.");
+    expect(text(r)).toContain(message);
     expect(calls.map((x) => x.method)).toEqual(["GET"]);
     expect(notes).toEqual([]);
+    await c.close();
+  });
 
-    await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", faellig: "2026-12-31" } });
-    await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "draft1", positionen } });
-    const puts = calls.filter((x) => x.method === "PUT");
-    expect(puts.map((x) => x.url.pathname)).toEqual(["/api/v1/invoices/linked1", "/api/v1/invoices/draft1"]);
-    expect(puts[0]!.body).toEqual({ due_date: "2026-12-31", private_notes: "Angelegt von Claude über MCP\nalt" });
-    expect(puts[1]!.body!.line_items).toMatchObject([{ notes: "Beratung", quantity: 2, cost: 50 }]);
+  it("ändert andere Felder, ohne die Positionen zu senden", async () => {
+    const c = await client();
+    await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", leistungszeitraum: "Dezember 2026" } });
+    expect(calls.find((x) => x.method === "PUT")!.body).toEqual({ custom_value1: "Dezember 2026", private_notes: "Angelegt von Claude über MCP\nalt" });
     await c.close();
   });
 

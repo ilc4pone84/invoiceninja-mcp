@@ -55,6 +55,8 @@ function lineItems(o: Ninja) {
     rabatt: n(li.discount) || undefined,
     steuer: li.tax_name1 ? `${s(li.tax_name1)} ${n(li.tax_rate1)} %` : undefined,
     summe: n(li.line_total),
+    aufgabe_id: s(li.task_id) || undefined,
+    ausgabe_id: s(li.expense_id) || undefined,
   }));
 }
 
@@ -76,6 +78,7 @@ export function invoiceSummary(i: Ninja) {
 export function invoiceDetail(i: Ninja) {
   return {
     ...invoiceSummary(i),
+    leistungszeitraum: s(i.custom_value1) || undefined,
     bestellnummer: s(i.po_number) || undefined,
     positionen: lineItems(i),
     oeffentliche_notiz: s(i.public_notes) || undefined,

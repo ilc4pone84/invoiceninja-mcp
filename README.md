@@ -8,7 +8,7 @@ MCP-Server für Invoice Ninja v5 auf olav. Claude liest Kunden, Projekte, Rechnu
 |---|---|
 | alles lesen außer PDFs und Dokumenten | löschen (außer einzelnen Zeiteinträgen), archivieren |
 | Rechnungs- und Angebotsentwürfe anlegen und ändern, solange Entwurf | per Mail versenden, als versendet oder bezahlt markieren |
-| Ausgaben erfassen, Kunden anlegen, Projekte anlegen und ändern | Nicht-Entwürfe ändern, Positionen eines Rechnungsentwurfs mit verknüpften Aufgaben ersetzen, Zahlungen anlegen |
+| Ausgaben erfassen, Kunden anlegen, Projekte anlegen und ändern | Nicht-Entwürfe ändern, verknüpfte Aufgaben oder Ausgaben von einem Rechnungsentwurf lösen, Zahlungen anlegen |
 | Zeiten in einer neuen oder vorhandenen Aufgabe nachtragen, einzelne Zeiteinträge korrigieren und entfernen, einen Timer starten und stoppen | Aufgaben mit verknüpfter Rechnung ändern, auch bei Entwurf oder Storno |
 
 Durchgesetzt an zwei Stellen, beide in diesem Server: Es gibt keine solchen Werkzeuge. Der API-Client lässt nur eine feste Liste von Methoden und Pfaden zu, ohne Query-Parameter beim Schreiben ([src/ninja.ts](src/ninja.ts)). Invoice Ninja selbst kennt kein eigenes Löschrecht, der Benutzer `mcp` ist dort also nicht gesperrt.
@@ -21,6 +21,8 @@ Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_aufl
 
 Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entwurf_anlegen`, `angebot_entwurf_aendern`, `ausgabe_anlegen`, `kunde_anlegen`, `projekt_anlegen`, `projekt_aendern`, `zeit_nachtragen`, `zeit_korrigieren`, `zeit_entfernen`, `timer_starten`, `timer_stoppen`.
 
+`rechnung_entwurf_aendern` ersetzt mit `positionen` alle Positionen. Hängen Aufgaben oder Ausgaben am Entwurf, muss jede mit ihrer `aufgabe_id` oder `ausgabe_id` aus `rechnung_anzeigen` genau einmal wieder dabei sein, sonst wird nichts geändert. Den Leistungszeitraum (`custom_value1` der Rechnung) nehmen `rechnung_entwurf_anlegen` und `rechnung_entwurf_aendern` als `leistungszeitraum`.
+
 `zeit_nachtragen` bucht auf eine vorhandene Aufgabe (`aufgabe_id`) oder legt eine neue an (`projekt_id` und `beschreibung`). Eine vorhandene Aufgabe braucht ein Projekt. Das Werkzeug nimmt Ortszeit in `TIMEZONE` ohne Versatz (`2026-12-22T09:00`) und lehnt Uhrzeiten ab, die es wegen der Zeitumstellung nicht oder doppelt gibt. Belegt eine andere aktive Aufgabe dieselbe Zeit, wird trotzdem gebucht, und das Ergebnis weist darauf hin. Das gilt auch für neue Zeiten beim Korrigieren. Lassen sich die anderen Aufgaben nicht laden, wird nichts nachgetragen, aber trotzdem korrigiert, und das Ergebnis nennt die fehlende Prüfung.
 
 `zeit_korrigieren` und `zeit_entfernen` ändern genau einen Eintrag. Sie finden ihn über `aufgabe_id` und den bisherigen Beginn, so wie `aufgabe_anzeigen` ihn ausgibt (`2026-12-22T09:00:27+01:00`), ohne Versatz gilt Ortszeit. Passt kein Eintrag genau, nennt der Fehler alle Einträge der Aufgabe. Das Entfernen gibt den vollständigen Eintrag zurück. Wieder eintragen lässt er sich mit `zeit_nachtragen`, bei einer Aufgabe ohne Projekt oder einer Zeit in der doppelten Stunde im Oktober nur in der Weboberfläche. Ein laufender Eintrag bekommt hier kein Ende und lässt sich erst nach `timer_stoppen` entfernen.
@@ -31,7 +33,7 @@ Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entw
 
 Jedes Projekt braucht eine Abrechnungsart, `Time & Material` oder `Festpreis`. Sie steht in `custom_value1` des Projekts. In Invoice Ninja gehört dazu einmalig das erste eigene Feld für Projekte: Name `Abrechnungsart`, Typ Auswahlliste, Werte `Time & Material,Festpreis`.
 
-Beträge in `stunden_auswerten` sind berechnet (Stunden mal Satz von Aufgabe oder Projekt) und nicht aus der Rechnung gelesen. Stunden aus Festpreisprojekten stehen unter `festpreis` und nicht unter `offen`. Hat beides keinen Satz, gilt in Invoice Ninja der Standardsatz, den der Server nicht kennt. Die Ausgabe weist diese Stunden getrennt aus.
+Beträge in `stunden_auswerten` sind berechnet (Stunden mal Satz von Aufgabe oder Projekt) und nicht aus der Rechnung gelesen. Hat beides keinen Satz, gilt in Invoice Ninja der Standardsatz, den der Server nicht kennt. Die Ausgabe weist diese Stunden getrennt aus. Stunden aus Festpreisprojekten stehen unter `festpreis` und nicht unter `offen`.
 
 ## Anmeldung
 
