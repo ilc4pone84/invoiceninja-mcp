@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkEntry, localToUnix, serializeLog } from "../src/timeedit.js";
+import { checkEntry, insertEntry, localToUnix, sameLog, serializeLog } from "../src/timeedit.js";
 
 const BERLIN = "Europe/Berlin";
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -50,5 +50,39 @@ describe("checkEntry", () => {
   it("lehnt Zeiten in der Zukunft ab", () => {
     expect(check(900, 1001)).toThrow(/Zukunft/);
     expect(check(1001, null)).toThrow(/Zukunft/);
+  });
+});
+
+describe("insertEntry", () => {
+  const e = (start: number, end: number | null, text = "") => ({ start, end, text, billable: true });
+  const old = [e(100, 200, "a"), e(300, 400, "b")];
+  it.each([
+    ["davor", 50, 100, [50, 100, 300]],
+    ["genau dazwischen", 200, 300, [100, 200, 300]],
+    ["danach", 400, 500, [100, 300, 400]],
+  ])("fügt sortiert ein, angrenzend ist erlaubt: %s", (_, start, end, starts) => {
+    const next = insertEntry(old, e(start, end));
+    expect(next.map((x) => x.start)).toEqual(starts);
+    expect(next).toEqual(expect.arrayContaining(old));
+  });
+  it.each([["am Anfang", 150, 250], ["am Ende", 250, 301], ["umschließend", 50, 500], ["innerhalb", 320, 350], ["gleich", 100, 200]])(
+    "lehnt eine Überschneidung ohne Texte ab: %s",
+    (_, start, end) => {
+      expect(() => insertEntry(old, e(start, end, "geheim"))).toThrow(/^Die Zeit überschneidet sich mit einem vorhandenen Eintrag dieser Aufgabe\. aufgabe_anzeigen/);
+    },
+  );
+  it("lässt einen laufenden Eintrag am Ende und lehnt Zeiten nach seinem Beginn ab", () => {
+    const running = [e(300, null)];
+    expect(insertEntry(running, e(100, 300)).map((x) => x.end)).toEqual([300, null]);
+    expect(() => insertEntry(running, e(400, 500))).toThrow(/überschneidet/);
+  });
+});
+
+describe("sameLog", () => {
+  const entry = { start: 100, end: 200, text: "a", billable: true };
+  it("erkennt jede Abweichung", () => {
+    expect(sameLog([entry], [{ ...entry }])).toBe(true);
+    for (const other of [{ start: 99 }, { end: null }, { text: "b" }, { billable: false }]) expect(sameLog([entry], [{ ...entry, ...other }])).toBe(false);
+    expect(sameLog([entry], [])).toBe(false);
   });
 });

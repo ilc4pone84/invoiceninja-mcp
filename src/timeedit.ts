@@ -21,6 +21,20 @@ export function serializeLog(entries: Entry[]): string {
   return JSON.stringify(entries.map((e) => [e.start, e.end ?? 0, e.text, e.billable]));
 }
 
+/** Ob beide Listen gleich gespeichert würden. */
+export function sameLog(a: Entry[], b: Entry[]): boolean {
+  return serializeLog(a) === serializeLog(b);
+}
+
+/** Fügt nach Beginn sortiert ein, weil ein laufender Eintrag in Invoice Ninja der letzte sein muss. Wirft bei Überschneidung, angrenzen darf er. */
+export function insertEntry(entries: Entry[], entry: Entry): Entry[] {
+  const end = (e: Entry) => e.end ?? Infinity;
+  if (entries.some((e) => entry.start < end(e) && e.start < end(entry))) {
+    throw new Error("Die Zeit überschneidet sich mit einem vorhandenen Eintrag dieser Aufgabe. aufgabe_anzeigen nennt alle Einträge.");
+  }
+  return [...entries, entry].sort((a, b) => a.start - b.start);
+}
+
 /** Wirft, wenn das Ende nicht nach dem Beginn oder in der Zukunft liegt. */
 export function checkEntry(entry: Entry, now: number): void {
   if (entry.end !== null && entry.end <= entry.start) throw new Error("Das Ende muss nach dem Beginn liegen.");

@@ -21,6 +21,7 @@ describe("NinjaClient.assertAllowed", () => {
     ["GET", "/tasks?client_status=uninvoiced"],
     ["GET", "/task_statuses"],
     ["POST", "/tasks"],
+    ["PUT", "/tasks/Ab12"],
   ];
   const blocked: Array<[string, string]> = [
     ["DELETE", "/invoices/abc"],
@@ -41,7 +42,8 @@ describe("NinjaClient.assertAllowed", () => {
     ["PUT", "/projects/Ab12?action=archive"],
     ["POST", "/tasks?action=start"],
     ["POST", "/tasks/Ab12"],
-    ["PUT", "/tasks/Ab12"],
+    ["PUT", "/tasks/Ab12?stop=true"],
+    ["PUT", "/tasks/Ab12/x"],
     ["DELETE", "/tasks/Ab12"],
     ["POST", "/tasks/bulk"],
     ["GET", "/tasks/Ab12/edit"],

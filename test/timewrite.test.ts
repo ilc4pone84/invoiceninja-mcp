@@ -19,9 +19,15 @@ const projects: Record<string, Row> = {
 const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const created = (body: Row) => reply({ data: { id: "neu1", number: "0042", client_id: "c1", invoice_id: "", ...body } });
 
-let calls: Array<{ method: string; url: URL; body?: Row }> = [];
+/** before: bei PUT die Aufgabe, wie sie davor gespeichert war */
+let calls: Array<{ method: string; url: URL; body?: Row; before?: Row }> = [];
 let notes: string[] = [];
 let onPost: (body: Row) => Response = created;
+let tasks: Record<string, Row> = {};
+/** Hält die Antwort auf GET /tasks/{id} auf, der Stand darin ist schon gelesen. */
+let afterRead = async () => {};
+/** Was Invoice Ninja aus dem Body eines PUT speichert. */
+let onPut: (body: Row) => Row = (body) => body;
 
 const fakeNinja = (async (u: string, init: RequestInit) => {
   const url = new URL(u);
@@ -32,6 +38,17 @@ const fakeNinja = (async (u: string, init: RequestInit) => {
   const project = projects[path.match(/^\/projects\/(\w+)$/)?.[1] ?? ""];
   if (method === "GET" && project) return reply({ data: project });
   if (method === "POST" && path === "/tasks") return onPost(body);
+  const taskId = path.match(/^\/tasks\/(\w+)$/)?.[1] ?? "";
+  if (tasks[taskId] && method === "GET") {
+    const answer = reply({ data: tasks[taskId] });
+    await afterRead();
+    return answer;
+  }
+  if (tasks[taskId] && method === "PUT") {
+    calls.at(-1)!.before = tasks[taskId];
+    tasks[taskId] = { ...tasks[taskId], ...onPut(body) };
+    return reply({ data: tasks[taskId] });
+  }
   return reply({ message: "nope" }, 404);
 }) as typeof fetch;
 
@@ -51,9 +68,15 @@ beforeEach(() => {
   calls = [];
   notes = [];
   onPost = created;
+  onPut = (body) => body;
+  afterRead = async () => {};
+  tasks = {};
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
 });
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  puts().forEach(checkPut);
+});
 
 async function call(name: string, args: Row) {
   const c = new Client({ name: "test", version: "1" });
@@ -65,6 +88,27 @@ async function call(name: string, args: Row) {
 }
 
 const posts = () => calls.filter((x) => x.method === "POST");
+const puts = () => calls.filter((x) => x.method === "PUT");
+const sentLog = () => JSON.parse(String(puts()[0]!.body!.time_log));
+
+/**
+ * Läuft nach jedem Test für jedes PUT: genau Nummer und time_log, und höchstens ein Eintrag ist neu, geändert oder entfernt.
+ * Sonst löscht Invoice Ninja Zeiten oder vergibt eine neue Nummer.
+ */
+function checkPut({ body, before }: (typeof calls)[number]) {
+  expect(Object.keys(body!).sort()).toEqual(["number", "time_log"]);
+  expect(body!.number).toBe(before!.number);
+  const added = (JSON.parse(String(body!.time_log)) as unknown[][]).map((e) => JSON.stringify(e));
+  const missing = (JSON.parse(String(before!.time_log || "[]")) as unknown[][])
+    .map(([start, end, text = "", billable = true]) => JSON.stringify([start, end || 0, text, billable]))
+    .filter((e) => {
+      const i = added.indexOf(e);
+      if (i >= 0) added.splice(i, 1);
+      return i < 0;
+    });
+  expect(missing.length, `fehlende Einträge: ${missing}`).toBeLessThanOrEqual(1);
+  expect(added.length, `neue Einträge: ${added}`).toBeLessThanOrEqual(1);
+}
 
 describe("zeit_nachtragen in einer neuen Aufgabe", () => {
   const args = { projekt_id: "p1", beschreibung: "Startseite", beginn: "2026-12-22T09:00", ende: "2026-12-22T11:30" };
@@ -143,5 +187,108 @@ describe("zeit_nachtragen in einer neuen Aufgabe", () => {
     const r = await call("zeit_nachtragen", args);
     expect(r.isError).toBe(true);
     expect(r.text).toBe("Invoice Ninja antwortet 422: Ungültig");
+  });
+});
+
+describe("zeit_nachtragen in einer vorhandenen Aufgabe", () => {
+  const args = { aufgabe_id: "t1", beginn: "2026-12-22T09:00", ende: "2026-12-22T11:30" };
+  const start = ts("2026-12-22T08:00:00Z");
+  const end = ts("2026-12-22T10:30:00Z");
+  const before = [start - 7200, start, "Konzept", false];
+  const after = [end + 3600, end + 7200, "Geheimtext", true];
+  const task = (extra: Row = {}): Row => ({ id: "t1", number: "0007", project_id: "p1", invoice_id: "", description: "Geheimname", time_log: JSON.stringify([before, after]), ...extra });
+  beforeEach(() => void (tasks = { t1: task(), t2: task({ id: "t2", number: "0008" }) }));
+
+  it("schickt Nummer und alle übrigen Zeiten mit und meldet nur ID und Dauer", async () => {
+    const r = await call("zeit_nachtragen", { ...args, text: "Entwurf" });
+    expect(calls.map((x) => `${x.method} ${x.url.pathname}${x.url.search}`)).toEqual(["GET /api/v1/tasks/t1?include=invoice", "PUT /api/v1/tasks/t1"]);
+    expect(sentLog()).toEqual([before, [start, end, "Entwurf", true], after]);
+    expect(notes).toEqual(["Zeit nachgetragen: Aufgabe ID t1, 2,50 h"]);
+    expect(r.data.geaendert).toMatchObject({ id: "t1", nummer: "0007" });
+    expect(r.data.geaendert.eintraege.map((e: Row) => e.stunden)).toEqual([2, 2.5, 1]);
+    expect(r.data.hinweis).toBeUndefined();
+  });
+
+  it("ergänzt alte Einträge auf vier Felder und lässt einen laufenden am Ende", async () => {
+    tasks.t1 = task({ time_log: JSON.stringify([[start - 7200, start], [end, 0, "läuft"]]) });
+    await call("zeit_nachtragen", args);
+    expect(sentLog()).toEqual([[start - 7200, start, "", true], [start, end, "", true], [end, 0, "läuft", true]]);
+  });
+
+  it("trägt in eine Aufgabe ohne Zeiten ein", async () => {
+    tasks.t1 = task({ time_log: "" });
+    await call("zeit_nachtragen", args);
+    expect(sentLog()).toEqual([[start, end, "", true]]);
+  });
+
+  it("zeigt die gespeicherten Zeiten und weist auf eine Abweichung hin", async () => {
+    onPut = (body) => ({ ...body, time_log: JSON.stringify([[start, end + 1800, "", true]]) });
+    const r = await call("zeit_nachtragen", args);
+    expect(r.data.geaendert.eintraege.map((e: Row) => e.stunden)).toEqual([3]);
+    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert/);
+  });
+
+  it("meldet die gespeicherte Zeit auch, wenn die Antwort unlesbar ist", async () => {
+    onPut = () => ({ time_log: "kaputt" });
+    const r = await call("zeit_nachtragen", args);
+    expect(r.isError).toBe(false);
+    expect(r.data.geaendert.zeiten_fehler).toBe("Zeitdaten unlesbar");
+    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert/);
+    expect(notes).toHaveLength(1);
+  });
+
+  const invoice = (status_id: string) => ({ invoice_id: "r1", invoice: { id: "r1", status_id } });
+  it.each<[string, Row, RegExp]>([
+    ["im Entwurf", invoice("1"), /Rechnungsentwurf.*Weboberfläche/],
+    ["abgerechnet", invoice("4"), /abgerechnet.*Weboberfläche/],
+    ["stornierte Rechnung", invoice("5"), /storniert.*Weboberfläche/],
+    ["Rechnung nicht sichtbar", { invoice_id: "r1" }, /nicht sichtbar.*Weboberfläche/],
+    ["archiviert", { archived_at: 1700000000 }, /archiviert oder gelöscht/],
+    ["gelöscht", { is_deleted: true }, /archiviert oder gelöscht/],
+    ["ohne Projekt", { project_id: "" }, /keinem Projekt/],
+    ["unlesbare Zeiten", { time_log: "[[1,2" }, /Zeitdaten unlesbar/],
+    ["Überschneidung", { time_log: JSON.stringify([[end - 60, end + 60, "Geheimtext", true]]) }, /überschneidet/],
+  ])("ändert nichts und nennt den Grund ohne Namen und Texte: %s", async (_, extra, message) => {
+    tasks.t1 = task(extra);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const r = await call("zeit_nachtragen", { ...args, text: "Geheimtext" });
+    const logged = JSON.stringify(log.mock.calls);
+    log.mockRestore();
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(message);
+    expect(logged).toContain("zeit_nachtragen");
+    expect(logged).not.toMatch(/Geheim/);
+    expect(puts()).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  it("führt zwei gleichzeitige Änderungen einer Aufgabe nacheinander aus", async () => {
+    // Ohne Sperre lesen beide denselben Stand: Die Antwort wartet auf die zweite Leseanfrage, mit Sperre höchstens 200 ms.
+    const reads = () => calls.filter((x) => x.method === "GET").length;
+    afterRead = () => vi.waitFor(() => expect(reads()).toBe(2), { timeout: 200, interval: 10 }).catch(() => {});
+    const later = { ...args, beginn: "2026-12-22T14:00", ende: "2026-12-22T15:00" };
+    const rs = await Promise.all([call("zeit_nachtragen", args), call("zeit_nachtragen", later)]);
+    expect(rs.map((r) => r.isError)).toEqual([false, false]);
+    expect(calls.map((x) => x.method)).toEqual(["GET", "PUT", "GET", "PUT"]);
+    const stored = (JSON.parse(String(tasks.t1!.time_log)) as unknown[][]).map((e) => e[0]);
+    expect(stored).toEqual([before[0], start, after[0], ts("2026-12-22T13:00:00Z")]);
+  });
+
+  it("bleibt nach einer gescheiterten Änderung benutzbar", async () => {
+    const bad = { ...args, beginn: "2026-12-22T08:00" };
+    const rs = await Promise.all([call("zeit_nachtragen", bad), call("zeit_nachtragen", args)]);
+    expect(rs.map((r) => r.isError)).toEqual([true, false]);
+  });
+
+  it.each<[string, Row]>([
+    ["Aufgabe und Projekt", { projekt_id: "p1", beschreibung: "Neu" }],
+    ["Aufgabe und Beschreibung", { beschreibung: "Neu" }],
+    ["keins von beiden", { aufgabe_id: undefined }],
+    ["Projekt ohne Beschreibung", { aufgabe_id: undefined, projekt_id: "p1" }],
+  ])("verlangt genau ein Ziel: %s", async (_, wrong) => {
+    const r = await call("zeit_nachtragen", { ...args, ...wrong });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/entweder aufgabe_id/);
+    expect(calls).toEqual([]);
   });
 });
