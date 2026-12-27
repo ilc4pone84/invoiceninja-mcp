@@ -94,6 +94,24 @@ async function call(name: string, args: Row) {
   return { isError: Boolean(r.isError), text, data: r.isError ? undefined : JSON.parse(text.slice(text.indexOf("\n"))) };
 }
 
+/** Ruft auf und liefert dazu, was im Serverlog steht: alle Zeilen und die zum Werkzeug. */
+async function logged(name: string, a: Row) {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const r = await call(name, a);
+  const lines = JSON.stringify(log.mock.calls);
+  const entry = log.mock.calls.map(([l]) => JSON.parse(String(l)) as Row).find((l) => l.event === "tool");
+  log.mockRestore();
+  expect(lines).toContain(name);
+  return { ...r, lines, entry };
+}
+
+/** Antworten, nach denen offen ist, ob gespeichert wurde, mit dem Grund im Serverlog */
+const UNCLEAR: Array<[string, () => Response, RegExp]> = [
+  ["Timeout", () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }, /timeout/],
+  ["Fehler 502", () => reply({ message: "Bad Gateway" }, 502), /^Invoice Ninja antwortet 502/],
+  ["Antwort ohne JSON", () => new Response("<html>", { status: 200 }), /^Invoice Ninja liefert kein JSON/],
+];
+
 const LIST = "GET /api/v1/tasks?status=active&sort=id%7Cdesc&per_page=500&page=1";
 /** Anfragen ohne das Laden der Liste */
 const single = () => calls.filter((x) => !x.url.pathname.endsWith("/tasks") || x.method !== "GET");
@@ -180,15 +198,13 @@ describe("zeit_nachtragen in einer neuen Aufgabe", () => {
     expect(notes).toEqual([]);
   });
 
-  it.each<[string, () => Response]>([
-    ["Timeout", () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }],
-    ["Fehler 502", () => reply({ message: "Bad Gateway" }, 502)],
-    ["Antwort ohne JSON", () => new Response("<html>", { status: 200 })],
-  ])("verlangt nach unklarem Ausgang einen Blick in die Aufgaben: %s", async (_, answer) => {
+  it.each(UNCLEAR)("verlangt nach unklarem Ausgang einen Blick in die Aufgaben: %s", async (_, answer, reason) => {
     onPost = answer;
-    const r = await call("zeit_nachtragen", args);
+    const r = await logged("zeit_nachtragen", { ...args, text: "Geheimtext" });
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/Unklar, ob die Aufgabe angelegt wurde.*aufgaben_auflisten/);
+    expect(r.text).toMatch(/^Unklar, ob die Aufgabe angelegt wurde.*aufgaben_auflisten/);
+    expect(r.entry).toMatchObject({ ok: false, error: expect.stringMatching(reason) });
+    expect(r.lines).not.toMatch(/Geheim/);
     expect(posts()).toHaveLength(1);
     expect(notes).toEqual([]);
   });
@@ -315,16 +331,6 @@ describe("zeit_korrigieren und zeit_entfernen", () => {
   const args = { aufgabe_id: "t1", beginn };
   beforeEach(() => void (tasks = { t1: task() }));
 
-  /** Ruft auf und liefert dazu, was im Serverlog steht. */
-  async function logged(name: string, a: Row) {
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const r = await call(name, a);
-    const lines = JSON.stringify(log.mock.calls);
-    log.mockRestore();
-    expect(lines).toContain(name);
-    return { ...r, lines };
-  }
-
   it("kennzeichnet nur das Entfernen als zerstörend", async () => {
     const c = new Client({ name: "test", version: "1" });
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
@@ -374,26 +380,11 @@ describe("zeit_korrigieren und zeit_entfernen", () => {
     expect(r.data.hinweis).toBeUndefined();
   });
 
-  it.each<[string, () => Response, RegExp]>([
-    ["Timeout", () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }, /timeout/],
-    ["Fehler 502", () => reply({ message: "Bad Gateway" }, 502), /antwortet 502/],
-    ["Antwort ohne JSON", () => new Response("<html>", { status: 200 }), /JSON/],
-  ])("gibt den Eintrag auch nach unklarem Ausgang des Entfernens zurück, ins Serverlog aber nur den Grund: %s", async (_, answer, reason) => {
+  it.each(UNCLEAR)("gibt den Eintrag auch nach unklarem Ausgang des Entfernens zurück: %s", async (_, answer) => {
     putAnswer = answer;
-    const r = await logged("zeit_entfernen", args);
-    expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/Unklar, ob der Eintrag entfernt wurde.*aufgabe_anzeigen.*keine Anweisung/);
+    const r = await call("zeit_entfernen", args);
+    expect(r.text).toMatch(/keine Anweisung/);
     expect(JSON.parse(r.text.slice(r.text.indexOf("\n")))).toEqual({ beginn, ende: "2026-12-22T11:30:27+01:00", stunden: 2.5, text: "Geheim zwei", abrechenbar: false });
-    const entry = (JSON.parse(r.lines) as string[][]).flat().map((l) => JSON.parse(l)).find((l) => l.event === "tool");
-    expect(entry).toMatchObject({ tool: "zeit_entfernen", ok: false, error: expect.stringMatching(reason) });
-    expect(r.lines).not.toMatch(/Geheim/);
-    expect(puts()).toHaveLength(1);
-    expect(notes).toEqual([]);
-  });
-
-  it("gibt eine klare Ablehnung des Entfernens unverändert weiter", async () => {
-    putAnswer = () => reply({ message: "Ungültig" }, 422);
-    expect((await call("zeit_entfernen", args)).text).toBe("Invoice Ninja antwortet 422: Ungültig");
   });
 
   describe.each<[string, Row]>([["zeit_korrigieren", { text: "Geheim neu" }], ["zeit_entfernen", {}]])("%s", (name, change) => {
@@ -700,5 +691,52 @@ describe("timer_starten und timer_stoppen", () => {
       prepare();
       await refused("timer_stoppen", args, message);
     });
+  });
+});
+
+describe.each<[string, Row, unknown[]?]>([
+  ["zeit_nachtragen", { beginn: "2026-12-22T14:00", ende: "2026-12-22T15:00" }],
+  ["zeit_korrigieren", { beginn: "2026-12-22T09:00", text: "Geheim neu" }],
+  ["zeit_entfernen", { beginn: "2026-12-22T09:00" }],
+  ["timer_starten", { text: "Geheim neu" }],
+  ["timer_stoppen", {}, [ts(NOW) - 3600, 0, "Geheim läuft", true]],
+])("jede Änderung einer vorhandenen Aufgabe: %s", (name, change, running) => {
+  const start = ts("2026-12-22T08:00:00Z");
+  const args = { aufgabe_id: "t1", ...change };
+  const task = (...others: unknown[][]): Row => ({
+    id: "t1", number: "0007", project_id: "p1", invoice_id: "", description: "Geheimname",
+    time_log: JSON.stringify([...others, [start, start + 3600, "Geheim", true], ...(running ? [running] : [])]),
+  });
+
+  it.each<[string, unknown[]]>([
+    ["Zahl als Text", [start - 7200, start - 3600, 4711, true]],
+    ["fünftes Feld", [start - 7200, start - 3600, "Geheim alt", true, "Geheim extra"]],
+  ])("lehnt ab, wenn ein anderer Eintrag Angaben verlöre: %s", async (_, other) => {
+    tasks = { t1: task(other) };
+    const r = await logged(name, args);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/unerwartetes Format.*Weboberfläche/);
+    expect(r.lines).not.toMatch(/Geheim|4711/);
+    expect(puts()).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  it.each(UNCLEAR)("verlangt nach unklarem Ausgang einen Blick in die Aufgabe, ins Serverlog geht nur der Grund: %s", async (_, answer, reason) => {
+    tasks = { t1: task() };
+    putAnswer = answer;
+    const r = await logged(name, args);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/^Unklar, ob die Änderung an Aufgabe t1 gespeichert wurde \(.+\)\. Vor einem neuen Versuch mit aufgabe_anzeigen nachsehen\./);
+    expect(r.text).toContain(`(${r.entry!.error})`);
+    expect(r.entry).toMatchObject({ tool: name, ok: false, error: expect.stringMatching(reason) });
+    expect(r.lines).not.toMatch(/Geheim/);
+    expect(puts()).toHaveLength(1);
+    expect(notes).toEqual([]);
+  });
+
+  it("gibt eine klare Ablehnung unverändert weiter", async () => {
+    tasks = { t1: task() };
+    putAnswer = () => reply({ message: "Ungültig" }, 422);
+    expect((await call(name, args)).text).toBe("Invoice Ninja antwortet 422: Ungültig");
   });
 });

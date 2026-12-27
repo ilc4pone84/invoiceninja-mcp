@@ -13,7 +13,7 @@ MCP-Server für Invoice Ninja v5 auf olav. Claude liest Kunden, Projekte, Rechnu
 
 Durchgesetzt an drei Stellen: Es gibt keine solchen Werkzeuge. Der API-Client lässt nur eine feste Liste von Methoden und Pfaden zu, ohne Query-Parameter beim Schreiben ([src/ninja.ts](src/ninja.ts)). Der Invoice-Ninja-Benutzer `mcp` hat kein Löschrecht.
 
-Jeder Entwurf, jede Ausgabe, jeder Kunde und jedes angelegte Projekt trägt `Angelegt von Claude über MCP` in den privaten Notizen. Aufgaben tragen keine Markierung, sie gehören in Invoice Ninja dem Benutzer `mcp`. Jeder Schreibzugriff schickt eine ntfy-Meldung, ohne Kundennamen.
+Jeder Entwurf, jede Ausgabe, jeder Kunde und jedes angelegte Projekt trägt `Angelegt von Claude über MCP` in den privaten Notizen. Aufgaben tragen keine Markierung, sie gehören in Invoice Ninja dem Benutzer `mcp`. Jeder bestätigte Schreibzugriff schickt eine ntfy-Meldung, ohne Kundennamen. Bleibt unklar, ob Invoice Ninja gespeichert hat, kommt keine.
 
 ## Werkzeuge
 

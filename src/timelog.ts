@@ -21,11 +21,8 @@ function timestamp(v: unknown): number {
   return x;
 }
 
-/**
- * Leer ergibt []. Unlesbares wirft. Fehlende Felder gelten wie in Task::calcDuration:
- * ohne Ende läuft der Eintrag, ohne viertes Feld ist er abrechenbar.
- */
-export function parseLog(timeLog: unknown): Entry[] {
+/** Rohe Einträge aus time_log. Leer ergibt [], Unlesbares wirft. */
+function rawEntries(timeLog: unknown): unknown[][] {
   let raw = timeLog;
   if (typeof raw === "string" && raw.trim()) {
     try {
@@ -35,9 +32,16 @@ export function parseLog(timeLog: unknown): Entry[] {
     }
   }
   if (raw == null || raw === "") return [];
-  if (!Array.isArray(raw)) throw new Error("Zeitdaten unlesbar");
-  return raw.map((e: unknown) => {
-    if (!Array.isArray(e)) throw new Error("Zeitdaten unlesbar");
+  if (!Array.isArray(raw) || !raw.every(Array.isArray)) throw new Error("Zeitdaten unlesbar");
+  return raw;
+}
+
+/**
+ * Leer ergibt []. Unlesbares wirft. Fehlende Felder gelten wie in Task::calcDuration:
+ * ohne Ende läuft der Eintrag, ohne viertes Feld ist er abrechenbar.
+ */
+export function parseLog(timeLog: unknown): Entry[] {
+  return rawEntries(timeLog).map((e) => {
     const start = timestamp(e[0]);
     if (start === 0) throw new Error("Zeitdaten unlesbar");
     return {
@@ -47,6 +51,14 @@ export function parseLog(timeLog: unknown): Entry[] {
       billable: e[3] == null || (Boolean(e[3]) && e[3] !== "0"),
     };
   });
+}
+
+/** Wie parseLog, wirft aber auch, wenn beim Zurückschreiben Angaben verloren gingen, die Entry nicht kennt. */
+export function parseLogForChange(timeLog: unknown): Entry[] {
+  if (rawEntries(timeLog).some((e) => e.length > 4 || (e[2] != null && typeof e[2] !== "string"))) {
+    throw new Error("Die Zeiten dieser Aufgabe haben ein unerwartetes Format, beim Ändern gingen Angaben verloren. Sie lassen sich nur in der Weboberfläche ändern.");
+  }
+  return parseLog(timeLog);
 }
 
 /** Laufende Einträge zählen bis now. Ein Ende vor dem Beginn zählt wie in Invoice Ninja als 0. */
