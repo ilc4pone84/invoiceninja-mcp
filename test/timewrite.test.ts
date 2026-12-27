@@ -480,7 +480,7 @@ describe("Überschneidung mit anderen Aufgaben", () => {
   const task = (id: string, number: string, time_log: string): Row => ({ id, number, project_id: "p1", invoice_id: "", description: "Geheimname", time_log });
   const time = { beginn: "2026-12-22T09:00", ende: "2026-12-22T11:00" };
   const neu = { projekt_id: "p1", beschreibung: "Startseite", ...time };
-  const hit = "Überschneidet sich mit Aufgabe 0042 (ID t2), 10:00 bis 11:00.";
+  const hit = "Überschneidet sich mit Aufgabe 0042 (ID t2), 2026-12-22 10:00 bis 11:00.";
   beforeEach(() => {
     tasks = {
       t1: task("t1", "0007", log("2026-12-22T06:00:00Z", "2026-12-22T07:00:00Z")),
@@ -505,7 +505,13 @@ describe("Überschneidung mit anderen Aufgaben", () => {
   it("zählt einen laufenden Timer bis jetzt und nennt Sekunden, wenn es welche gibt", async () => {
     tasks.t2 = task("t2", "", log("2026-12-23T11:00:27Z", 0));
     const r = await call("zeit_nachtragen", { ...neu, beginn: "2026-12-23T11:30", ende: "2026-12-23T13:00" });
-    expect(r.data.hinweis).toBe("Überschneidet sich mit Aufgabe ohne Nummer (ID t2), 12:00:27 bis 13:00.");
+    expect(r.data.hinweis).toBe("Überschneidet sich mit Aufgabe ohne Nummer (ID t2), 2026-12-23 12:00:27 bis 13:00.");
+  });
+
+  it("nennt über Mitternacht auch das Datum des Endes", async () => {
+    tasks.t2 = task("t2", "0042", log("2026-12-21T22:00:00Z", "2026-12-22T00:00:00Z"));
+    const r = await call("zeit_nachtragen", { ...neu, beginn: "2026-12-21T22:00", ende: "2026-12-22T02:00" });
+    expect(r.data.hinweis).toBe("Überschneidet sich mit Aufgabe 0042 (ID t2), 2026-12-21 23:00 bis 2026-12-22 01:00.");
   });
 
   it.each<[string, string, string, Row]>([
@@ -523,7 +529,7 @@ describe("Überschneidung mit anderen Aufgaben", () => {
     onPut = round;
     const r = await call(name, args);
     expect(r.data[field].eintraege.at(-1)).toMatchObject({ ende: "2026-12-22T10:15:00+01:00", stunden: 1.25 });
-    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert.* Überschneidet sich mit Aufgabe 0042 \(ID t2\), 10:00 bis 10:15\.$/);
+    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert.* Überschneidet sich mit Aufgabe 0042 \(ID t2\), 2026-12-22 10:00 bis 10:15\.$/);
     expect(notes).toEqual([expect.stringMatching(/, 1,25 h$/)]);
   });
 
@@ -694,7 +700,7 @@ describe("timer_starten und timer_stoppen", () => {
       tasks.t2 = task("t2", [[now - 3600, 0, "", true]]);
       const r = await call("timer_stoppen", { aufgabe_id: "t1" });
       expect(sentLog()).toEqual([old, [now - 9000, now, "Geheim läuft", false]]);
-      expect(r.data.hinweis).toBe("Überschneidet sich mit Aufgabe 00t2 (ID t2), 12:00 bis 13:00.");
+      expect(r.data.hinweis).toBe("Überschneidet sich mit Aufgabe 00t2 (ID t2), 2026-12-23 12:00 bis 13:00.");
     });
 
     it("stoppt mit aufgabe_id auch, wenn die Suche unvollständig ist", async () => {

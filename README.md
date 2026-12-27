@@ -11,7 +11,7 @@ MCP-Server für Invoice Ninja v5 auf olav. Claude liest Kunden, Projekte, Rechnu
 | Ausgaben erfassen, Kunden anlegen, Projekte anlegen und ändern | Nicht-Entwürfe ändern, Positionen eines Rechnungsentwurfs mit verknüpften Aufgaben ersetzen, Zahlungen anlegen |
 | Zeiten in einer neuen oder vorhandenen Aufgabe nachtragen, einzelne Zeiteinträge korrigieren und entfernen, einen Timer starten und stoppen | Aufgaben mit verknüpfter Rechnung ändern, auch bei Entwurf oder Storno |
 
-Durchgesetzt an drei Stellen: Es gibt keine solchen Werkzeuge. Der API-Client lässt nur eine feste Liste von Methoden und Pfaden zu, ohne Query-Parameter beim Schreiben ([src/ninja.ts](src/ninja.ts)). Der Invoice-Ninja-Benutzer `mcp` hat kein Löschrecht.
+Durchgesetzt an zwei Stellen, beide in diesem Server: Es gibt keine solchen Werkzeuge. Der API-Client lässt nur eine feste Liste von Methoden und Pfaden zu, ohne Query-Parameter beim Schreiben ([src/ninja.ts](src/ninja.ts)). Invoice Ninja selbst kennt kein eigenes Löschrecht, der Benutzer `mcp` ist dort also nicht gesperrt.
 
 Jeder Entwurf, jede Ausgabe, jeder Kunde und jedes angelegte Projekt trägt `Angelegt von Claude über MCP` in den privaten Notizen. Aufgaben tragen keine Markierung, sie gehören in Invoice Ninja dem Benutzer `mcp`. Jeder bestätigte Schreibzugriff schickt eine ntfy-Meldung, ohne Kundennamen. Bleibt unklar, ob Invoice Ninja gespeichert hat, kommt keine.
 
@@ -27,7 +27,7 @@ Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entw
 
 `timer_starten` nimmt dieselben Angaben wie `zeit_nachtragen`, ohne Beginn und Ende. Es läuft höchstens ein Timer: Läuft in einer aktiven Aufgabe schon einer, auch aus der Weboberfläche, nennt der Fehler Aufgabe und Startzeit. Sind Zeiten einer aktiven Aufgabe unlesbar oder gibt es mehr als 5000 aktive Aufgaben, startet keiner, weil schon einer laufen könnte.
 
-`timer_stoppen` beendet den laufenden Timer jetzt oder zur angegebenen Ortszeit `ende`. Ab 10 Stunden ist `ende` Pflicht, damit ein vergessener Timer nicht in der Abrechnung landet. Laufen mehrere oder ist die Suche unvollständig, braucht es `aufgabe_id`. Auf Überschneidungen weist das Ergebnis hin wie beim Nachtragen. Lassen sich die Aufgaben nicht laden, stoppt es nur mit `aufgabe_id`, und das Ergebnis nennt die fehlende Prüfung.
+`timer_stoppen` beendet den laufenden Timer jetzt oder zur angegebenen Ortszeit `ende`. Ab 10 Stunden ist `ende` Pflicht, damit ein vergessener Timer nicht in der Abrechnung landet. Beginnt in derselben Aufgabe vor dem Ende schon ein anderer Eintrag, nennt der Fehler dessen Beginn als spätestes `ende`. Laufen mehrere oder ist die Suche unvollständig, braucht es `aufgabe_id`. Auf Überschneidungen weist das Ergebnis hin wie beim Nachtragen. Lassen sich die Aufgaben nicht laden, stoppt es nur mit `aufgabe_id`, und das Ergebnis nennt die fehlende Prüfung.
 
 Beträge in `stunden_auswerten` sind berechnet (Stunden mal Satz von Aufgabe oder Projekt) und nicht aus der Rechnung gelesen. Hat beides keinen Satz, gilt in Invoice Ninja der Standardsatz, den der Server nicht kennt. Die Ausgabe weist diese Stunden getrennt aus.
 

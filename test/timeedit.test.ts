@@ -218,4 +218,16 @@ describe("findRunning und stopEntry", () => {
   ])("lehnt ab: %s", (_, entries, end, message) => {
     expect(() => stopEntry(entries, end, start + 100, BERLIN)).toThrow(message);
   });
+  it("nennt das späteste Ende, wenn ein späterer Eintrag im Weg ist", () => {
+    const later = (from: number) => ({ start: start + from, end: start + from + 60, text: "geheim", billable: true });
+    const entries = [done, running, later(1800), later(3600)];
+    const now = start + 7200;
+    for (const end of [undefined, start + 1801]) {
+      const stop = () => stopEntry(entries, end, now, BERLIN);
+      expect(stop).toThrow(/^Ab 2026-12-22T09:30:00\+01:00 .*als ende angeben/);
+      expect(stop).not.toThrow(/geheim/);
+    }
+    // Angrenzen ist erlaubt.
+    expect(stopEntry(entries, start + 1800, now, BERLIN).entry.end).toBe(start + 1800);
+  });
 });

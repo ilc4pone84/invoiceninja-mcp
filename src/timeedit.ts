@@ -95,7 +95,10 @@ export function findRunning(tasks: TaskLog[]) {
   return tasks.flatMap(({ task, entries }) => entries.filter((e) => e.end === null).map((entry) => ({ task, entry })));
 }
 
-/** Beendet den laufenden Eintrag, ohne end jetzt. Ab 10 Stunden wirft es ohne end, damit ein vergessener Timer nicht in der Abrechnung landet. */
+/**
+ * Beendet den laufenden Eintrag, ohne end jetzt. Ab 10 Stunden wirft es ohne end, damit ein vergessener Timer nicht in der Abrechnung landet.
+ * Reicht er in einen später beginnenden Eintrag der Aufgabe, nennt der Fehler das späteste mögliche Ende.
+ */
 export function stopEntry(entries: Entry[], end: number | undefined, now: number, zone: string): { next: Entry[]; entry: Entry } {
   const running = entries.find((e) => e.end === null);
   if (!running) throw new Error("In dieser Aufgabe läuft kein Timer.");
@@ -104,5 +107,10 @@ export function stopEntry(entries: Entry[], end: number | undefined, now: number
   }
   const entry = { ...running, end: end ?? now };
   checkEntry(entry, now);
-  return { next: insertEntry(entries.filter((e) => e !== running), entry), entry };
+  const others = entries.filter((e) => e !== running);
+  const nextStart = Math.min(...others.map((e) => e.start).filter((start) => start > running.start));
+  if (nextStart < entry.end) {
+    throw new Error(`Ab ${toLocal(nextStart, zone)} hat diese Aufgabe schon einen anderen Eintrag. Bitte den Nutzer fragen, wann der Timer enden soll, spätestens zu dieser Zeit, und das als ende angeben.`);
+  }
+  return { next: insertEntry(others, entry), entry };
 }

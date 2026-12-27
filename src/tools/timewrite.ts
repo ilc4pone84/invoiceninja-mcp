@@ -158,8 +158,10 @@ const gaps = ({ unreadable, truncated, failed }: ActiveTasks, check: string) =>
 
 /** Nennt andere Aufgaben, die dieselbe Zeit belegen, und ob die Prüfung unvollständig ist. */
 function overlapHint(active: ActiveTasks, ownId: unknown, entry: Entry, zone: string, now: number) {
-  const clock = (t: number) => toLocal(t, zone).slice(11, 19).replace(/:00$/, "");
-  const hits = findOverlaps(active.tasks, ownId, entry, now).map((x) => `Aufgabe ${x.task.number || "ohne Nummer"} (ID ${x.task.id}), ${clock(x.from)} bis ${clock(x.to)}`);
+  const local = (t: number) => toLocal(t, zone).slice(0, 19).replace("T", " ").replace(/:00$/, "");
+  /** Das Datum des Endes nur, wenn es vom Beginn abweicht */
+  const span = (from: string, to: string) => `${from} bis ${to.slice(0, 10) === from.slice(0, 10) ? to.slice(11) : to}`;
+  const hits = findOverlaps(active.tasks, ownId, entry, now).map((x) => `Aufgabe ${x.task.number || "ohne Nummer"} (ID ${x.task.id}), ${span(local(x.from), local(x.to))}`);
   return joinHints(hits.length > 0 && `Überschneidet sich mit ${hits.join("; ")}.`, gaps(active, "Prüfung auf Überschneidungen"));
 }
 
