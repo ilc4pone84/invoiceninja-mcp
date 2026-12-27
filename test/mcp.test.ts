@@ -33,6 +33,13 @@ const invoices: Record<string, Record<string, unknown>> = {
       { type_id: "2", notes: "Umsetzung", quantity: 1, cost: 60, task_id: "t1", expense_id: "" },
     ],
   },
+  mixed1: {
+    id: "mixed1", number: "", client_id: "c1", status_id: "1", amount: 150, balance: 0, private_notes: "alt",
+    line_items: [
+      { type_id: "2", product_key: "K", notes: "Konzept", quantity: 2, cost: 90, discount: 50, tax_name1: "MwSt.", tax_rate1: 19, task_id: "t1", expense_id: "" },
+      { type_id: "2", product_key: "", notes: "Umsetzung", quantity: 1, cost: 60, discount: 0, tax_name1: "", tax_rate1: 0, task_id: "t1", expense_id: "" },
+    ],
+  },
   sent1: { id: "sent1", number: "R-1", client_id: "c1", status_id: "2", amount: 200, balance: 200, due_date: "2026-01-01" },
 };
 
@@ -176,6 +183,16 @@ describe("MCP über HTTP", () => {
     await c.close();
   });
 
+  it("übernimmt Produkt, Rabatt und Steuer an einer verknüpften Position", async () => {
+    const c = await client();
+    const positionen = linked.map((p) => (p.aufgabe_id ? { ...p, produkt: "WEB", rabatt: 10, steuer_name: "MwSt.", steuer_satz: 19 } : p));
+    await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", positionen } });
+    expect((calls.find((x) => x.method === "PUT")!.body!.line_items as unknown[])[1]).toMatchObject({
+      task_id: "t1", quantity: 12.5, product_key: "WEB", discount: 10, is_amount_discount: false, tax_name1: "MwSt.", tax_rate1: 19,
+    });
+    await c.close();
+  });
+
   it.each([
     ["fehlt", linked.slice(0, 2), "Es fehlen: Ausgabe e1."],
     ["neu ist", [...linked, { text: "x", preis: 1, aufgabe_id: "t9" }], "Nicht am Entwurf: Aufgabe t9."],
@@ -209,12 +226,38 @@ describe("MCP über HTTP", () => {
   it.each([
     ["eine zu wenig", split.slice(0, 1), "Es fehlen: Aufgabe t1."],
     ["eine zu viel", [...split, split[0]!], "Doppelt: Aufgabe t1."],
-    ["eine ohne Menge", [split[0]!, { ...split[1]!, menge: undefined }], "Sie fehlt bei: Aufgabe t1."],
+    ["eine ohne Menge", [split[0]!, { ...split[1]!, menge: undefined }], "Es fehlt bei: Aufgabe t1 (menge)."],
   ])("ändert nichts, wenn von mehreren Positionen derselben Aufgabe %s kommt", async (_, positionen, message) => {
     const c = await client();
     const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "split1", positionen } });
     expect(r.isError).toBe(true);
     expect(text(r)).toContain(message);
+    expect(calls.map((x) => x.method)).toEqual(["GET"]);
+    await c.close();
+  });
+
+  const swapped = [
+    { text: "Umsetzung", menge: 1, preis: 60, produkt: "", rabatt: 0, steuer_name: "", steuer_satz: 0, aufgabe_id: "t1" },
+    { text: "Konzept", menge: 2, preis: 90, produkt: "K", rabatt: 50, steuer_name: "MwSt.", steuer_satz: 19, aufgabe_id: "t1" },
+  ];
+
+  it("vermischt vertauschte Positionen derselben Aufgabe nicht", async () => {
+    const c = await client();
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "mixed1", positionen: swapped } });
+    expect(r.isError).toBeFalsy();
+    expect(calls.find((x) => x.method === "PUT")!.body!.line_items).toMatchObject([
+      { notes: "Umsetzung", quantity: 1, product_key: "", discount: 0, tax_name1: "", tax_rate1: 0 },
+      { notes: "Konzept", quantity: 2, product_key: "K", discount: 50, tax_name1: "MwSt.", tax_rate1: 19 },
+    ]);
+    await c.close();
+  });
+
+  it.each(["produkt", "rabatt", "steuer_name", "steuer_satz"])("ändert nichts, wenn %s fehlt und sich Positionen derselben Aufgabe darin unterscheiden", async (field) => {
+    const c = await client();
+    const positionen = [{ ...swapped[0]!, [field]: undefined }, swapped[1]!];
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "mixed1", positionen } });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain(`Es fehlt bei: Aufgabe t1 (${field}).`);
     expect(calls.map((x) => x.method)).toEqual(["GET"]);
     await c.close();
   });

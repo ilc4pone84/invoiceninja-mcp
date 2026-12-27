@@ -59,14 +59,17 @@ function lineItems(ps: Position[]) {
   }));
 }
 
+/** Angaben, die ohne Eingabe von der bisherigen Position bleiben, mit ihrem Feld in Invoice Ninja */
+const KEPT = { produkt: "product_key", rabatt: "discount", steuer_name: "tax_name1", steuer_satz: "tax_rate1" } as const;
+
 /** Die Verknüpfung einer Position, z. B. "Aufgabe t1". Leer ohne Verknüpfung. */
 const linkOf = (task: unknown, expense: unknown) => [task && `Aufgabe ${task}`, expense && `Ausgabe ${expense}`].filter(Boolean).join(" mit ");
 
 /**
  * Neue Positionen für einen Entwurf, an dem Aufgaben oder Ausgaben hängen. Invoice Ninja löst beim Speichern jede Verknüpfung,
  * die in den Positionen fehlt, und die Zeit ließe sich doppelt abrechnen. Weicht die Eingabe ab, ist das Ergebnis die Ablehnung als string.
- * Tragen mehrere Positionen dieselbe Verknüpfung, gehören sie in ihrer Reihenfolge zusammen und brauchen eine Menge.
- * Sonst bekäme bei vertauschter Reihenfolge jede still die Menge der anderen.
+ * Tragen mehrere Positionen dieselbe Verknüpfung, gehören sie in ihrer Reihenfolge zusammen. Jede braucht dann eine Menge und alle Angaben,
+ * in denen sie sich bisher unterscheiden. Sonst bekäme bei vertauschter Reihenfolge jede still die Werte der anderen.
  */
 function relinkedItems(current: Ninja[], ps: LinkedPosition[]): Ninja[] | string {
   const before = new Map<string, Ninja[]>();
@@ -84,9 +87,16 @@ function relinkedItems(current: Ninja[], ps: LinkedPosition[]): Ninja[] | string
   if (problems.length) {
     return `Die Verknüpfungen am Entwurf müssen gleich bleiben. ${problems.join(" ")} Es wurde nichts geändert. rechnung_anzeigen nennt je Position aufgabe_id und ausgabe_id. Eine Aufgabe herausnehmen geht nur in der Weboberfläche.`;
   }
-  const unclear = ps.filter((p) => p.menge === undefined).map((p) => linkOf(p.aufgabe_id, p.ausgabe_id)).filter((k) => (before.get(k)?.length ?? 0) > 1);
+  const unclear = ps.flatMap((p) => {
+    const link = linkOf(p.aufgabe_id, p.ausgabe_id);
+    const olds = before.get(link) ?? [];
+    if (olds.length < 2) return [];
+    const differing = (Object.keys(KEPT) as Array<keyof typeof KEPT>).filter((k) => new Set(olds.map((li) => String(li[KEPT[k]] || ""))).size > 1);
+    const missing = (["menge", ...differing] as const).filter((k) => p[k] === undefined);
+    return missing.length ? [`${link} (${missing.join(", ")})`] : [];
+  });
   if (unclear.length) {
-    return `Mehrere Positionen am Entwurf tragen dieselbe Verknüpfung, dann braucht jede davon eine menge. Sie fehlt bei: ${[...new Set(unclear)].join(", ")}. Es wurde nichts geändert. rechnung_anzeigen nennt die bisherigen Mengen.`;
+    return `Mehrere Positionen am Entwurf tragen dieselbe Verknüpfung, dann braucht jede davon eine menge und alle Angaben, in denen sie sich bisher unterscheiden. Es fehlt bei: ${[...new Set(unclear)].join(", ")}. Es wurde nichts geändert. rechnung_anzeigen nennt die bisherigen Werte. Was dort fehlt, ist leer: rabatt und steuer_satz dann mit 0 angeben, produkt und steuer_name mit "".`;
   }
   return ps.map((p) => {
     const old = before.get(linkOf(p.aufgabe_id, p.ausgabe_id))?.shift();
@@ -162,7 +172,7 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
       `${kind}_entwurf_aendern`,
       {
         title: `${label} ändern`,
-        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein, mehrere mit derselben ID in derselben Reihenfolge und jede mit menge. Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
+        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein, mehrere mit derselben ID in derselben Reihenfolge und jede mit menge und allen Angaben, in denen sie sich unterscheiden (z. B. rabatt, 0 für keinen). Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
         inputSchema: {
           [`${kind}_id`]: id,
           ...documentFields,

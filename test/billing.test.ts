@@ -81,7 +81,9 @@ describe("Beträge", () => {
     expect(cents(1.15 * 90)).toBe(103.5);
   });
   it("summiert gerundete Aufgaben", () => {
-    const { billable } = selectBillable([task("a", [at(DAY, 1200)]), task("b", [at(DAY, 1200)])], { zone });
-    expect(sumOf(billable)).toEqual({ hours: 0.66, amount: 59.4 });
+    // 0,15 h und 0,95 h zu 92,50: 13,875 und 87,875 werden 13,88 und 87,88. Beide Summen sind als Gleitkommazahl ungenau.
+    const project = { task_rate: 92.5 };
+    const { billable } = selectBillable([task("a", [at(DAY, 540)], { project }), task("b", [at(DAY, 3420)], { project })], { zone });
+    expect(sumOf(billable)).toEqual({ hours: 1.1, amount: 101.76 });
   });
 });

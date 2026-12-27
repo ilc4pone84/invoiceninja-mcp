@@ -141,6 +141,7 @@ describe("abrechnung_vorschau", () => {
       zeitzone: "Europe/Berlin",
     });
     expect(calls.map((x) => x.url.pathname)).toEqual(["/api/v1/projects/p1", "/api/v1/tasks"]);
+    expect(calls[0]!.url.searchParams.get("include")).toBe("client");
     expect(Object.fromEntries(calls[1]!.url.searchParams)).toMatchObject({ project_tasks: "p1", status: "active,archived", include: "client,project,status,invoice" });
     expect(writes()).toEqual([]);
   });
@@ -154,6 +155,18 @@ describe("abrechnung_vorschau", () => {
   it("nennt bei einer gelöschten Rechnung das Löschen als Grund, nicht ihren Status", async () => {
     tasks = [task("alt2", [log("2026-10-05", 4)], { invoice_id: "r3" })];
     expect((await call("abrechnung_vorschau", { projekt_id: "p1" })).data.neu_abrechenbar).toMatchObject([{ rechnung_id: "r3", grund: "gelöscht", stunden: 4 }]);
+  });
+
+  it("trennt die Aufgaben mehrerer nicht mehr gültiger Rechnungen", async () => {
+    tasks = [
+      task("alt1", [log("2026-10-05", 4)], { invoice_id: "r1" }),
+      task("alt2", [log("2026-10-06", 1)], { invoice_id: "r3" }),
+      task("alt3", [log("2026-10-07", 2)], { invoice_id: "r1" }),
+    ];
+    expect((await call("abrechnung_vorschau", { projekt_id: "p1" })).data.neu_abrechenbar).toMatchObject([
+      { rechnung_id: "r1", aufgaben: [{ aufgabe_id: "alt1" }, { aufgabe_id: "alt3" }], stunden: 6 },
+      { rechnung_id: "r3", aufgaben: [{ aufgabe_id: "alt2" }], stunden: 1 },
+    ]);
   });
 
   it("weist auf eine unvollständige Vorschau hin", async () => {

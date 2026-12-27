@@ -1,6 +1,7 @@
 // Schreibende Werkzeuge für Zeiten.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { formatHours } from "../billing.js";
 import type { NinjaClient } from "../ninja.js";
 import type { Notifier } from "../notify.js";
 import { changeEntry, checkEntry, findOverlaps, findRunning, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog, stopEntry } from "../timeedit.js";
@@ -11,8 +12,6 @@ import { id } from "./read.js";
 import { inTurn, writeOnce } from "./safewrite.js";
 import { entryDetail, loadActiveTasks, names, nowSeconds, taskDetail } from "./times.js";
 import { UPDATE, WRITE } from "./write.js";
-
-const fmtHours = (sec: number) => (sec / 3600).toFixed(2).replace(".", ",");
 
 /** Legt eine Aufgabe an. */
 function createTask(ninja: NinjaClient, body: { project_id: string; description: string; time_log: string }): Promise<Ninja> {
@@ -192,7 +191,7 @@ export function registerTimeWriteTools(server: McpServer, ninja: NinjaClient, no
   async function report(action: Action, field: "angelegt" | "geaendert", written: Written, active?: ActiveTasks) {
     const { task, change, now } = written;
     const { entry, hinweis } = storedAs(written);
-    await notify(`${action}: Aufgabe ID ${task.id}, ${fmtHours(seconds(entry, now))} h`);
+    await notify(`${action}: Aufgabe ID ${task.id}, ${formatHours(seconds(entry, now) / 3600)} h`);
     return f.result({
       entfernt: change.removed ? entryDetail(entry, zone, now) : undefined,
       [field]: taskDetail(task, zone, now),
