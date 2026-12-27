@@ -32,7 +32,7 @@ const linkedPosition = position.extend({
 });
 type LinkedPosition = z.infer<typeof linkedPosition>;
 
-const documentFields = {
+export const documentFields = {
   positionen: z.array(position).min(1).max(100),
   datum: date.optional().describe("Dokumentdatum, Standard heute"),
   faellig: date.optional().describe("Fälligkeit (Rechnung) oder gültig bis (Angebot)"),
@@ -41,7 +41,7 @@ const documentFields = {
   bestellnummer: text(100).optional(),
 };
 
-const leistungszeitraum = text(100).trim().min(1).optional().describe("Pflichtangabe auf der Rechnung, z. B. November 2026 oder 10.–21.11.2026");
+export const leistungszeitraum = text(100).trim().min(1).optional().describe("Pflichtangabe auf der Rechnung, z. B. November 2026 oder 10.–21.11.2026");
 
 function lineItems(ps: Position[]) {
   return ps.map((p) => ({
@@ -118,7 +118,7 @@ export function documentBody(
   return body;
 }
 
-const fmt = (x: unknown) => Number(x ?? 0).toFixed(2);
+export const fmt = (x: unknown) => Number(x ?? 0).toFixed(2);
 
 export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify: Notifier, marker: string) {
   for (const kind of ["rechnung", "angebot"] as const) {

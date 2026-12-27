@@ -20,6 +20,7 @@ const projects: Record<string, Row> = {
   weg: { id: "weg", name: "Weg", client_id: "c1", client, custom_value1: "Time & Material", is_deleted: true },
 };
 const invoices: Record<string, Row> = {
+  neu1: { id: "neu1", number: "", status_id: "1", line_items: [] },
   r1: { id: "r1", number: "RE-2026-004", status_id: "5", line_items: [{ task_id: "alt1" }, { notes: "Pauschale", task_id: "" }] },
   r2: { id: "r2", number: "RE-2026-005", status_id: "2", line_items: [] },
 };
@@ -27,6 +28,16 @@ const invoices: Record<string, Row> = {
 let calls: Array<{ method: string; url: URL; body?: Row }> = [];
 let notes: string[] = [];
 let tasks: Row[] = [];
+/** Antwort auf POST /invoices, danach verknüpft link die Aufgaben wie Invoice Ninja */
+let onPost: (body: Row) => Response;
+let link: (body: Row) => void;
+/** Hält die Aufgaben eines Projekts auf, nachdem sie gelesen sind. So überschneiden sich gleichzeitige Aufrufe sicher. */
+let afterRead = async () => {};
+const created = (body: Row) => reply({ data: { id: "neu1", status_id: "1", amount: 300, ...body } });
+const linkAll = (body: Row) => {
+  const ids = (body.line_items as Row[]).map((li) => li.task_id);
+  tasks = tasks.map((t) => (ids.includes(t.id) ? { ...t, invoice_id: "neu1" } : t));
+};
 
 const task = (id: string, time_log: unknown, extra: Row = {}): Row => ({
   id, number: id.toUpperCase(), description: `Text ${id}`, client_id: "c1", project_id: "p1", rate: 0, invoice_id: "", time_log: JSON.stringify(time_log), ...extra,
@@ -42,7 +53,18 @@ const fakeNinja = (async (u: string, init: RequestInit) => {
   const path = url.pathname.replace("/api/v1", "");
   const project = projects[path.match(/^\/projects\/(\w+)$/)?.[1] ?? ""];
   if (method === "GET" && project) return reply({ data: project });
-  if (method === "GET" && path === "/tasks") return reply({ data: tasks.filter((t) => t.project_id === url.searchParams.get("project_tasks")).map(embedded) });
+  if (method === "GET" && path === "/tasks") {
+    const wanted = url.searchParams.get("project_tasks");
+    const answer = reply({ data: tasks.filter((t) => !wanted || t.project_id === wanted).map(embedded) });
+    if (wanted) await afterRead();
+    return answer;
+  }
+  if (method === "POST" && path === "/invoices") {
+    link(body);
+    return onPost(body);
+  }
+  const single = tasks.find((t) => path === `/tasks/${t.id}`);
+  if (single) return reply({ data: embedded({ ...single, ...body }) });
   return reply({ message: "nope" }, 404);
 }) as typeof fetch;
 
@@ -61,6 +83,9 @@ afterAll(() => close());
 beforeEach(() => {
   calls = [];
   notes = [];
+  onPost = created;
+  link = linkAll;
+  afterRead = async () => {};
   tasks = [
     task("t1", [log("2026-11-10", 2), log("2026-11-11", 0.5, false)]),
     task("t2", [log("2026-11-21", 1.5)], { rate: 80 }),
@@ -130,7 +155,107 @@ describe("abrechnung_vorschau", () => {
   });
 });
 
-describe.each([["abrechnung_vorschau", {}]])("%s prüft das Projekt", (name, args) => {
+describe("rechnung_aus_zeiten_anlegen", () => {
+  const args = { projekt_id: "p1", aufgabe_ids: ["t1", "t2"], bis: "2026-11-30" };
+
+  it("legt einen Entwurf mit verknüpften Aufgaben an und prüft die Verknüpfung", async () => {
+    const r = await call("rechnung_aus_zeiten_anlegen", { ...args, faellig: "2026-12-14", private_notiz: "intern" });
+    expect(calls.map((x) => `${x.method} ${x.url.pathname}`)).toEqual(["GET /api/v1/projects/p1", "GET /api/v1/tasks", "POST /api/v1/invoices", "GET /api/v1/tasks"]);
+    expect(writes()[0]!.body).toEqual({
+      client_id: "c1",
+      project_id: "p1",
+      custom_value1: "10.–21.11.2026",
+      due_date: "2026-12-14",
+      private_notes: "Angelegt von Claude über MCP\nintern",
+      line_items: [
+        { type_id: "2", task_id: "t1", notes: "Text t1", quantity: 2, cost: 90 },
+        { type_id: "2", task_id: "t2", notes: "Text t2", quantity: 1.5, cost: 80 },
+      ],
+    });
+    expect(r.data).toMatchObject({ angelegt: { id: "neu1", status: "Entwurf", leistungszeitraum: "10.–21.11.2026" }, stunden: 3.5 });
+    expect(r.data).not.toHaveProperty("warnung");
+    expect(notes).toEqual(["Rechnungsentwurf aus Zeiten: ID neu1, 3,50 h, Betrag 300.00"]);
+  });
+
+  it("übernimmt einen angegebenen Leistungszeitraum und zählt doppelte IDs einmal", async () => {
+    await call("rechnung_aus_zeiten_anlegen", { ...args, aufgabe_ids: ["t1", "t1"], leistungszeitraum: "November 2026" });
+    expect(writes()[0]!.body).toMatchObject({ custom_value1: "November 2026", line_items: [{ task_id: "t1" }] });
+  });
+
+  it("rechnet Zeit einer stornierten Rechnung ab, wenn die Aufgabe genannt ist", async () => {
+    const r = await call("rechnung_aus_zeiten_anlegen", { ...args, aufgabe_ids: ["alt1"] });
+    expect(r.isError).toBe(false);
+    expect(writes()[0]!.body).toMatchObject({ line_items: [{ task_id: "alt1", quantity: 4 }] });
+  });
+
+  it("schreibt nichts, wenn eine Aufgabe nicht passt, und nennt jeden Grund", async () => {
+    const r = await call("rechnung_aus_zeiten_anlegen", { ...args, aufgabe_ids: ["t1", "fertig", "spaet", "fremd"] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("Aufgabe fertig: Ist schon abgerechnet.");
+    expect(r.text).toContain("Aufgabe spaet: Hat Zeiten nach dem 2026-11-30");
+    expect(r.text).toContain("Aufgabe fremd: Gehört nicht zu diesem Projekt");
+    expect(r.text).not.toContain("Aufgabe t1:");
+    expect(writes()).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  const pause = () => new Promise<void>((r) => setTimeout(r, 200));
+
+  it("rechnet bei zwei gleichzeitigen Aufrufen nur einmal ab", async () => {
+    afterRead = pause;
+    const rs = await Promise.all([call("rechnung_aus_zeiten_anlegen", args), call("rechnung_aus_zeiten_anlegen", { ...args, aufgabe_ids: ["t2", "t1"] })]);
+    expect(rs.map((r) => r.isError).sort()).toEqual([false, true]);
+    expect(rs.find((r) => r.isError)!.text).toContain("Steht schon in einem Rechnungsentwurf");
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("lässt während des Abrechnens keine Zeit in dieselbe Aufgabe nachtragen", async () => {
+    afterRead = pause;
+    const billing = call("rechnung_aus_zeiten_anlegen", args);
+    while (!calls.some((x) => x.url.searchParams.has("project_tasks"))) await new Promise((r) => setTimeout(r, 5));
+    const booked = await call("zeit_nachtragen", { aufgabe_id: "t1", beginn: "2026-01-05T09:00", ende: "2026-01-05T10:00" });
+    expect(booked.text).toContain("Sie steht in einem Rechnungsentwurf.");
+    expect((await billing).isError).toBe(false);
+    expect(writes().map((x) => x.method)).toEqual(["POST"]);
+  });
+
+  it("warnt, wenn eine Aufgabe nicht am Entwurf hängt", async () => {
+    link = (body) => linkAll({ line_items: (body.line_items as Row[]).slice(0, 1) });
+    const r = await call("rechnung_aus_zeiten_anlegen", args);
+    expect(r.data.warnung).toMatch(/^Nicht mit dem Entwurf verknüpft: Aufgabe t2\./);
+    expect(notes[1]).toMatch(/^WARNUNG: Rechnungsentwurf neu1/);
+  });
+
+  it("warnt bei falschem Status und wenn die Kontrolle scheitert, nennt den Entwurf aber", async () => {
+    onPost = (body) => {
+      tasks = null as unknown as Row[]; // jede weitere Abfrage der Aufgaben scheitert
+      return reply({ data: { id: "neu1", amount: 300, ...body, status_id: "2" } });
+    };
+    const r = await call("rechnung_aus_zeiten_anlegen", args);
+    expect(r.data.angelegt.id).toBe("neu1");
+    expect(r.data.warnung).toMatch(/Status 2 statt Entwurf.*ließ sich nicht prüfen/);
+    expect(notes).toHaveLength(2);
+  });
+
+  it("sagt bei unklarem Ausgang, dass der Entwurf bestehen kann, und wiederholt nichts", async () => {
+    onPost = () => reply({ message: "Bad Gateway" }, 502);
+    const r = await call("rechnung_aus_zeiten_anlegen", args);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/^Unklar, ob der Entwurf angelegt wurde .*rechnungen_auflisten/);
+    expect(writes()).toHaveLength(1);
+    expect(notes).toEqual([]);
+  });
+
+  it("gibt eine klare Ablehnung von Invoice Ninja unverändert zurück", async () => {
+    onPost = () => reply({ message: "The given data was invalid." }, 422);
+    expect((await call("rechnung_aus_zeiten_anlegen", args)).text).toMatch(/^Invoice Ninja antwortet 422/);
+  });
+});
+
+describe.each<[string, Row]>([
+  ["abrechnung_vorschau", {}],
+  ["rechnung_aus_zeiten_anlegen", { aufgabe_ids: ["t1"] }],
+])("%s prüft das Projekt", (name, args) => {
   it.each([
     ["Festpreis", "fest", /rechnung_entwurf_anlegen/],
     ["fehlende Abrechnungsart", "leer", /projekt_aendern/],

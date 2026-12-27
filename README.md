@@ -1,6 +1,6 @@
 # invoiceninja-mcp
 
-MCP-Server für Invoice Ninja v5 auf olav. Claude liest Kunden, Projekte, Rechnungen, Angebote, Zahlungen, Ausgaben, Aufgaben und Zeiten, legt Entwürfe an, pflegt Projekte und erfasst Zeiten. Betrieb, Zugang und Entscheidung stehen im Repo `homeserver-linux`: `docs/dienste/invoiceninja-mcp.md`, ADR 0007.
+MCP-Server für Invoice Ninja v5 auf olav. Claude liest Kunden, Projekte, Rechnungen, Angebote, Zahlungen, Ausgaben, Aufgaben und Zeiten, legt Entwürfe an, auch aus offenen Zeiten, pflegt Projekte und erfasst Zeiten. Betrieb, Zugang und Entscheidung stehen im Repo `homeserver-linux`: `docs/dienste/invoiceninja-mcp.md`, ADR 0007.
 
 ## Grenzen
 
@@ -19,7 +19,9 @@ Jeder Entwurf, jede Ausgabe, jeder Kunde und jedes angelegte Projekt trägt `Ang
 
 Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_auflisten`, `rechnung_anzeigen`, `angebote_auflisten`, `angebot_anzeigen`, `zahlungen_auflisten`, `ausgaben_auflisten`, `stammdaten_auflisten`, `auswertung`, `projekte_auflisten`, `projekt_anzeigen`, `aufgaben_auflisten`, `aufgabe_anzeigen`, `stunden_auswerten`, `abrechnung_vorschau`.
 
-Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entwurf_anlegen`, `angebot_entwurf_aendern`, `ausgabe_anlegen`, `kunde_anlegen`, `projekt_anlegen`, `projekt_aendern`, `zeit_nachtragen`, `zeit_korrigieren`, `zeit_entfernen`, `timer_starten`, `timer_stoppen`.
+Schreiben: `rechnung_aus_zeiten_anlegen`, `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entwurf_anlegen`, `angebot_entwurf_aendern`, `ausgabe_anlegen`, `kunde_anlegen`, `projekt_anlegen`, `projekt_aendern`, `zeit_nachtragen`, `zeit_korrigieren`, `zeit_entfernen`, `timer_starten`, `timer_stoppen`.
+
+`abrechnung_vorschau` und `rechnung_aus_zeiten_anlegen` rechnen Projekte nach Aufwand ab, eine Position je Aufgabe mit Stunden (auf zwei Stellen gerundet) und Satz von Aufgabe oder Projekt. Aufgaben mit laufendem Timer, Zeiten nach dem Stichtag `bis`, ohne Beschreibung, Satz oder abrechenbare Zeit bleiben offen, die Vorschau nennt den Grund. Beim Anlegen prüft der Server alles neu und legt nichts an, wenn eine genannte Aufgabe nicht passt. Aufgaben stornierter, rückgängig gemachter oder gelöschter Rechnungen stehen getrennt und lassen sich ausdrücklich neu abrechnen. Wer danach das Storno aufhebt oder die gelöschte Rechnung wiederherstellt, hat die Zeit auf zwei Rechnungen, das prüft weder Invoice Ninja noch dieser Server.
 
 `rechnung_entwurf_aendern` ersetzt mit `positionen` alle Positionen. Hängen Aufgaben oder Ausgaben am Entwurf, muss jede mit ihrer `aufgabe_id` oder `ausgabe_id` aus `rechnung_anzeigen` genau einmal wieder dabei sein, sonst wird nichts geändert. Den Leistungszeitraum (`custom_value1` der Rechnung) nehmen `rechnung_entwurf_anlegen` und `rechnung_entwurf_aendern` als `leistungszeitraum`.
 
