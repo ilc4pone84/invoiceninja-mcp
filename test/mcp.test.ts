@@ -24,6 +24,8 @@ const invoices: Record<string, Record<string, unknown>> = {
   sent1: { id: "sent1", number: "R-1", client_id: "c1", status_id: "2", amount: 200, balance: 200, due_date: "2026-01-01" },
 };
 
+const quote: Record<string, unknown> = { ...invoices.linked1, id: "quote1" };
+
 const fakeNinja = (async (u: string, init: RequestInit) => {
   const url = new URL(u);
   const method = init.method ?? "GET";
@@ -37,6 +39,7 @@ const fakeNinja = (async (u: string, init: RequestInit) => {
   const m = path.match(/^\/invoices\/(\w+)$/);
   if (m && method === "GET") return ok({ data: invoices[m[1]!] });
   if (m && method === "PUT") return ok({ data: { ...invoices[m[1]!], ...body, amount: 150 } });
+  if (path === "/quotes/quote1") return ok({ data: { ...quote, ...body } });
   if (path === "/invoices" && method === "POST") return ok({ data: { id: "new1", status_id: "1", amount: 119, ...body } });
   if (path === "/expenses" && method === "POST") return ok({ data: { id: "e1", ...body } });
   return new Response(JSON.stringify({ message: "nope" }), { status: 404 });
@@ -152,6 +155,15 @@ describe("MCP über HTTP", () => {
     expect(puts.map((x) => x.url.pathname)).toEqual(["/api/v1/invoices/linked1", "/api/v1/invoices/draft1"]);
     expect(puts[0]!.body).toEqual({ due_date: "2026-12-31", private_notes: "Angelegt von Claude über MCP\nalt" });
     expect(puts[1]!.body!.line_items).toMatchObject([{ notes: "Beratung", quantity: 2, cost: 50 }]);
+    await c.close();
+  });
+
+  it("ersetzt Positionen eines Angebotsentwurfs auch mit Aufgaben", async () => {
+    const c = await client();
+    const r = await c.callTool({ name: "angebot_entwurf_aendern", arguments: { angebot_id: "quote1", positionen: [{ text: "Beratung", menge: 2, preis: 50 }] } });
+    expect(r.isError).toBeFalsy();
+    expect(calls.map((x) => `${x.method} ${x.url.pathname}`)).toEqual(["GET /api/v1/quotes/quote1", "PUT /api/v1/quotes/quote1"]);
+    expect(calls[1]!.body!.line_items).toMatchObject([{ notes: "Beratung", quantity: 2, cost: 50 }]);
     await c.close();
   });
 

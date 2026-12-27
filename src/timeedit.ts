@@ -1,7 +1,6 @@
 // Baut und prüft Zeiteinträge für time_log, ohne Netzzugriff. Alle Zeiten sind Unix-Sekunden.
-import { offsetAt, toLocal, type Entry, type TaskLog } from "./timelog.js";
+import { instantsNear, toLocal, type Entry, type TaskLog } from "./timelog.js";
 
-const DAY = 86_400;
 /** Ab dieser Dauer gilt ein Timer als vergessen. */
 const FORGOTTEN = 10 * 3600;
 
@@ -9,10 +8,8 @@ const FORGOTTEN = 10 * 3600;
 function instantsOf(local: string, zone: string): number[] {
   const full = local.length === 16 ? `${local}:00` : local;
   const utc = Date.parse(`${full}Z`) / 1000;
-  // Um eine Umstellung herum gilt der Versatz vom Vortag oder vom Folgetag. Gültig ist, was wieder dieselbe Ortszeit ergibt.
-  const hits = Number.isNaN(utc)
-    ? []
-    : [...new Set([utc - DAY, utc + DAY].map((near) => utc - offsetAt(near, zone)))].filter((t) => toLocal(t, zone).slice(0, 19) === full);
+  // Gültig ist, was wieder dieselbe Ortszeit ergibt.
+  const hits = Number.isNaN(utc) ? [] : instantsNear(utc, zone).filter((t) => toLocal(t, zone).slice(0, 19) === full);
   if (hits.length === 0) throw new Error(`Diese Ortszeit gibt es nicht: ${local} (${zone})`);
   return hits;
 }
@@ -67,8 +64,10 @@ export function findOverlaps(tasks: TaskLog[], ownId: unknown, entry: Entry, now
     .filter((x) => x.from < x.to);
 }
 
-/** Wirft, wenn das Ende nicht nach dem Beginn oder in der Zukunft liegt. */
+/** Wirft, wenn der Beginn vor 1970 liegt, das Ende nicht nach dem Beginn oder in der Zukunft. */
 export function checkEntry(entry: Entry, now: number): void {
+  // Solche Einträge kann parseLog nicht lesen, danach ließe sich keine Zeit der Aufgabe mehr ändern.
+  if (entry.start <= 0) throw new Error("Der Beginn muss nach dem 1.1.1970, 00:00 Uhr UTC liegen.");
   if (entry.end !== null && entry.end <= entry.start) throw new Error("Das Ende muss nach dem Beginn liegen.");
   if ((entry.end ?? entry.start) > now) throw new Error("Die Zeit liegt in der Zukunft.");
 }

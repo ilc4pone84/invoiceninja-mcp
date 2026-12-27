@@ -92,12 +92,20 @@ const DAY = 86_400;
 export function dayStart(day: string, zone: string): number {
   const utc = Date.parse(`${day}T00:00:00Z`) / 1000;
   if (Number.isNaN(utc) || new Date(utc * 1000).toISOString().slice(0, 10) !== day) throw new Error(`Ungültiges Datum: ${day}`);
-  // Der Versatz vom Vortag oder vom Folgetag gilt. Der frühere Zeitpunkt, der schon auf dem Tag liegt, ist sein Beginn.
-  const starts = [utc - DAY, utc + DAY].map((near) => utc - offsetAt(near, zone)).filter((t) => toLocal(t, zone).startsWith(day));
+  // Der frühere Zeitpunkt, der schon auf dem Tag liegt, ist sein Beginn.
+  const starts = instantsNear(utc, zone).filter((t) => toLocal(t, zone).startsWith(day));
   return Math.min(...starts);
 }
 
-export function offsetAt(ts: number, zone: string): number {
+/**
+ * Mögliche Zeitpunkte einer Ortszeit, die als utc gelesen wurde. Um eine Umstellung herum gilt der Versatz vom Vortag oder vom Folgetag.
+ * Ob ein Zeitpunkt wirklich diese Ortszeit ergibt, prüft der Aufrufer.
+ */
+export function instantsNear(utc: number, zone: string): number[] {
+  return [...new Set([utc - DAY, utc + DAY].map((near) => utc - offsetAt(near, zone)))];
+}
+
+function offsetAt(ts: number, zone: string): number {
   return Date.parse(`${toLocal(ts, zone).slice(0, 19)}Z`) / 1000 - ts;
 }
 

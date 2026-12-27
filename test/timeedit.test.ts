@@ -51,6 +51,11 @@ describe("checkEntry", () => {
     expect(check(900, 1001)).toThrow(/Zukunft/);
     expect(check(1001, null)).toThrow(/Zukunft/);
   });
+  it("lehnt einen Beginn ab, den parseLog nicht mehr lesen könnte", () => {
+    expect(check(1, 1000)).not.toThrow();
+    expect(check(0, 1000)).toThrow(/1970/);
+    expect(check(-1, null)).toThrow(/1970/);
+  });
 });
 
 describe("insertEntry", () => {

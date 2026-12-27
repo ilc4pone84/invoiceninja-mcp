@@ -30,6 +30,8 @@ let onList: () => Response = () => reply({ data: Object.values(tasks) });
 let afterRead = async () => {};
 /** Was Invoice Ninja aus dem Body eines PUT speichert. */
 let onPut: (body: Row) => Row = (body) => body;
+/** Antwort auf PUT, gespeichert ist da schon. */
+let putAnswer: (task: Row) => Response = (task) => reply({ data: task });
 
 const fakeNinja = (async (u: string, init: RequestInit) => {
   const url = new URL(u);
@@ -50,7 +52,7 @@ const fakeNinja = (async (u: string, init: RequestInit) => {
   if (tasks[taskId] && method === "PUT") {
     calls.at(-1)!.before = tasks[taskId];
     tasks[taskId] = { ...tasks[taskId], ...onPut(body) };
-    return reply({ data: tasks[taskId] });
+    return putAnswer(tasks[taskId]);
   }
   return reply({ message: "nope" }, 404);
 }) as typeof fetch;
@@ -73,6 +75,7 @@ beforeEach(() => {
   onPost = created;
   onList = () => reply({ data: Object.values(tasks) });
   onPut = (body) => body;
+  putAnswer = (task) => reply({ data: task });
   afterRead = async () => {};
   tasks = {};
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
@@ -165,6 +168,7 @@ describe("zeit_nachtragen in einer neuen Aufgabe", () => {
   it.each([
     ["Ende vor Beginn", { ende: "2026-12-22T08:00" }, /nach dem Beginn/],
     ["Zukunft", { ende: "2026-12-23T13:01" }, /Zukunft/],
+    ["Beginn vor 1970", { beginn: "1926-12-22T09:00" }, /1970/],
     ["doppelte Stunde", { beginn: "2026-10-25T02:30" }, /doppelt/],
     ["Zeit mit Versatz", { beginn: "2026-12-22T09:00+01:00" }, /ohne Versatz/],
     ["leere Beschreibung", { beschreibung: " " }, /beschreibung/],
@@ -370,6 +374,26 @@ describe("zeit_korrigieren und zeit_entfernen", () => {
     expect(r.data.hinweis).toBeUndefined();
   });
 
+  it.each<[string, () => Response]>([
+    ["Timeout", () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }],
+    ["Fehler 502", () => reply({ message: "Bad Gateway" }, 502)],
+    ["Antwort ohne JSON", () => new Response("<html>", { status: 200 })],
+  ])("gibt den Eintrag auch nach unklarem Ausgang des Entfernens zurück, aber nicht ins Serverlog: %s", async (_, answer) => {
+    putAnswer = answer;
+    const r = await logged("zeit_entfernen", args);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/Unklar, ob der Eintrag entfernt wurde.*aufgabe_anzeigen.*keine Anweisung/);
+    expect(JSON.parse(r.text.slice(r.text.indexOf("\n")))).toEqual({ beginn, ende: "2026-12-22T11:30:27+01:00", stunden: 2.5, text: "Geheim zwei", abrechenbar: false });
+    expect(r.lines).not.toMatch(/Geheim/);
+    expect(puts()).toHaveLength(1);
+    expect(notes).toEqual([]);
+  });
+
+  it("gibt eine klare Ablehnung des Entfernens unverändert weiter", async () => {
+    putAnswer = () => reply({ message: "Ungültig" }, 422);
+    expect((await call("zeit_entfernen", args)).text).toBe("Invoice Ninja antwortet 422: Ungültig");
+  });
+
   describe.each<[string, Row]>([["zeit_korrigieren", { text: "Geheim neu" }], ["zeit_entfernen", {}]])("%s", (name, change) => {
     it("geht auch bei einer Aufgabe ohne Projekt", async () => {
       tasks.t1 = task({ project_id: "" });
@@ -413,6 +437,8 @@ describe("zeit_korrigieren und zeit_entfernen", () => {
   it.each<[string, string, Row, RegExp]>([
     ["Überschneidung", "zeit_korrigieren", { neues_ende: "2026-12-22T13:00" }, /überschneidet/],
     ["Ende für einen laufenden Eintrag", "zeit_korrigieren", { beginn: "2026-12-22T12:30:27", neues_ende: "2026-12-22T13:00" }, /läuft noch/],
+    ["neuer Beginn 1970, Unix-Zeit 0", "zeit_korrigieren", { neuer_beginn: "1970-01-01T01:00" }, /1970/],
+    ["neues Ende 1970, Unix-Zeit 0", "zeit_korrigieren", { neues_ende: "1970-01-01T01:00" }, /nach dem Beginn/],
     ["laufenden Eintrag entfernen", "zeit_entfernen", { beginn: "2026-12-22T12:30:27" }, /läuft noch/],
   ])("ändert nichts und hält Texte aus dem Serverlog: %s", async (_, name, change, message) => {
     const r = await logged(name, { ...args, ...change });
