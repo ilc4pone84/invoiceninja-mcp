@@ -38,7 +38,8 @@ export interface SelectOptions {
 }
 
 const hoursOf = (sec: number) => Math.round(sec / 36) / 100;
-const fmt = (hours: number) => hours.toFixed(2).replace(".", ",");
+/** Stunden zur Anzeige, z. B. 3,50. */
+export const formatHours = (hours: number) => hours.toFixed(2).replace(".", ",");
 const total = (entries: Entry[]) => entries.reduce((a, e) => a + seconds(e, 0), 0);
 
 /** Kaufmännisch auf Cent. toFixed gleicht Werte wie 1357,4999999 aus, die eigentlich genau auf der Hälfte liegen. */
@@ -56,7 +57,7 @@ function check(task: Ninja, { bis, zone }: SelectOptions): Billable | string {
   if (bis !== undefined) {
     const end = dayEnd(bis, zone);
     const after = entries.reduce((a, e) => a + clip(e, end, Infinity, 0), 0);
-    if (after > 0) return `Hat Zeiten nach dem ${bis}: ${fmt(hoursOf(total(entries) - after))} h davor, ${fmt(hoursOf(after))} h danach.`;
+    if (after > 0) return `Hat Zeiten nach dem ${bis}: ${formatHours(hoursOf(total(entries) - after))} h davor, ${formatHours(hoursOf(after))} h danach.`;
   }
   const billable = entries.filter((e) => e.billable && seconds(e, 0) > 0);
   const hours = hoursOf(total(billable));

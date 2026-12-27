@@ -65,21 +65,26 @@ const linkOf = (task: unknown, expense: unknown) => [task && `Aufgabe ${task}`, 
 /**
  * Neue Positionen für einen Entwurf, an dem Aufgaben oder Ausgaben hängen. Invoice Ninja löst beim Speichern jede Verknüpfung,
  * die in den Positionen fehlt, und die Zeit ließe sich doppelt abrechnen. Weicht die Eingabe ab, ist das Ergebnis die Ablehnung als string.
+ * Tragen mehrere Positionen dieselbe Verknüpfung, gehören sie in ihrer Reihenfolge zusammen.
  */
 function relinkedItems(current: Ninja[], ps: LinkedPosition[]): Ninja[] | string {
-  const before = new Map(current.map((li) => [linkOf(li.task_id, li.expense_id), li]));
-  before.delete("");
+  const before = new Map<string, Ninja[]>();
+  for (const li of current) {
+    const link = linkOf(li.task_id, li.expense_id);
+    if (link) before.set(link, [...(before.get(link) ?? []), li]);
+  }
   const after = ps.map((p) => linkOf(p.aufgabe_id, p.ausgabe_id)).filter(Boolean);
+  const count = (link: string) => after.filter((k) => k === link).length;
   const problems = [
-    ["Es fehlen", [...before.keys()].filter((k) => !after.includes(k))],
+    ["Es fehlen", [...before].filter(([k, items]) => count(k) < items.length).map(([k]) => k)],
     ["Nicht am Entwurf", after.filter((k) => !before.has(k))],
-    ["Doppelt", after.filter((k, i) => after.indexOf(k) !== i)],
+    ["Doppelt", [...before].filter(([k, items]) => count(k) > items.length).map(([k]) => k)],
   ].flatMap(([label, keys]) => (keys!.length ? [`${label}: ${[...new Set(keys)].join(", ")}.`] : []));
   if (problems.length) {
     return `Die Verknüpfungen am Entwurf müssen gleich bleiben. ${problems.join(" ")} Es wurde nichts geändert. rechnung_anzeigen nennt je Position aufgabe_id und ausgabe_id. Eine Aufgabe herausnehmen geht nur in der Weboberfläche.`;
   }
   return ps.map((p) => {
-    const old = before.get(linkOf(p.aufgabe_id, p.ausgabe_id));
+    const old = before.get(linkOf(p.aufgabe_id, p.ausgabe_id))?.shift();
     if (!old) return lineItems([{ ...p, menge: p.menge ?? 1 }])[0]!;
     // Nur Angegebenes ersetzen, alles andere bleibt, zum Beispiel der Typ „Aufgabe“ und die Steuer.
     const changes = {
@@ -152,7 +157,7 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
       `${kind}_entwurf_aendern`,
       {
         title: `${label} ändern`,
-        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein. Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
+        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein, mehrere mit derselben ID in derselben Reihenfolge. Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
         inputSchema: {
           [`${kind}_id`]: id,
           ...documentFields,

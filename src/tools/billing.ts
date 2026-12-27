@@ -1,7 +1,7 @@
 // Werkzeuge zum Abrechnen erfasster Zeiten nach Aufwand.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { selectBillable, servicePeriod, sumOf, type Billable, type SelectOptions, type Skipped } from "../billing.js";
+import { formatHours, selectBillable, servicePeriod, sumOf, type Billable, type SelectOptions, type Skipped } from "../billing.js";
 import type { NinjaClient } from "../ninja.js";
 import type { Notifier } from "../notify.js";
 import { billingType, dayStart } from "../timelog.js";
@@ -168,7 +168,7 @@ export function registerBillingTools(server: McpServer, ninja: NinjaClient, noti
           String(d.status_id) !== "1" && `Die Rechnung hat Status ${d.status_id} statt Entwurf.`,
           await linkWarning(ninja, projekt_id, d.id, ids),
         ].filter(Boolean);
-        await notify(`Rechnungsentwurf aus Zeiten: ID ${d.id}, ${hours.toFixed(2).replace(".", ",")} h, Betrag ${fmt(d.amount)}`);
+        await notify(`Rechnungsentwurf aus Zeiten: ID ${d.id}, ${formatHours(hours)} h, Betrag ${fmt(d.amount)}`);
         if (warnings.length) await notify(`WARNUNG: Rechnungsentwurf ${d.id}: ${warnings.join(" ")} Bitte prüfen.`);
         return f.result({ angelegt: f.invoiceDetail(d), stunden: hours, warnung: warnings.join(" ") || undefined });
       });

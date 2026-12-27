@@ -26,6 +26,13 @@ const invoices: Record<string, Record<string, unknown>> = {
       { type_id: "1", notes: "Fahrtkosten", quantity: 1, cost: 20, task_id: "", expense_id: "e1" },
     ],
   },
+  split1: {
+    id: "split1", number: "", client_id: "c1", status_id: "1", amount: 240, balance: 0, private_notes: "alt",
+    line_items: [
+      { type_id: "2", notes: "Konzept", quantity: 2, cost: 90, task_id: "t1", expense_id: "" },
+      { type_id: "2", notes: "Umsetzung", quantity: 1, cost: 60, task_id: "t1", expense_id: "" },
+    ],
+  },
   sent1: { id: "sent1", number: "R-1", client_id: "c1", status_id: "2", amount: 200, balance: 200, due_date: "2026-01-01" },
 };
 
@@ -149,7 +156,7 @@ describe("MCP über HTTP", () => {
   const linked = [
     { text: "Pauschale neu", preis: 50 },
     { text: "Startseite, gekürzt", preis: 90, aufgabe_id: "t1" },
-    { text: "Fahrt", menge: 1, preis: 20, ausgabe_id: "e1" },
+    { text: "Fahrt", menge: 3, preis: 20, ausgabe_id: "e1" },
   ];
 
   it("ändert Positionen und behält Verknüpfungen, Menge und übrige Felder", async () => {
@@ -158,14 +165,14 @@ describe("MCP über HTTP", () => {
     expect(shown).toContain('"aufgabe_id": "t1"');
     expect(shown).toContain('"ausgabe_id": "e1"');
     expect(shown).toContain('"leistungszeitraum": "November 2026"');
-    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", positionen: linked } });
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", positionen: [...linked, { text: "Workshop", menge: 2, preis: 100 }] } });
     expect(r.isError).toBeFalsy();
     const items = calls.find((x) => x.method === "PUT")!.body!.line_items as Array<Record<string, unknown>>;
-    expect(items).toHaveLength(3);
+    expect(items.map((li) => li.quantity)).toEqual([1, 12.5, 3, 2]);
     expect(items[0]).toMatchObject({ type_id: "1", notes: "Pauschale neu", quantity: 1, cost: 50 });
     expect(items[0]).not.toHaveProperty("task_id");
     expect(items[1]).toEqual({ type_id: "2", tax_id: "2", notes: "Startseite, gekürzt", quantity: 12.5, cost: 90, task_id: "t1", expense_id: "" });
-    expect(items[2]).toMatchObject({ notes: "Fahrt", quantity: 1, cost: 20, expense_id: "e1" });
+    expect(items[2]).toMatchObject({ notes: "Fahrt", quantity: 3, cost: 20, expense_id: "e1" });
     await c.close();
   });
 
@@ -180,6 +187,34 @@ describe("MCP über HTTP", () => {
     expect(text(r)).toContain(message);
     expect(calls.map((x) => x.method)).toEqual(["GET"]);
     expect(notes).toEqual([]);
+    await c.close();
+  });
+
+  const split = [
+    { text: "Konzept neu", preis: 90, aufgabe_id: "t1" },
+    { text: "Umsetzung neu", preis: 70, aufgabe_id: "t1" },
+  ];
+
+  it("ändert mehrere Positionen derselben Aufgabe einzeln", async () => {
+    const c = await client();
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "split1", positionen: split } });
+    expect(r.isError).toBeFalsy();
+    expect(calls.find((x) => x.method === "PUT")!.body!.line_items).toEqual([
+      { type_id: "2", notes: "Konzept neu", quantity: 2, cost: 90, task_id: "t1", expense_id: "" },
+      { type_id: "2", notes: "Umsetzung neu", quantity: 1, cost: 70, task_id: "t1", expense_id: "" },
+    ]);
+    await c.close();
+  });
+
+  it.each([
+    ["eine zu wenig", split.slice(0, 1), "Es fehlen: Aufgabe t1."],
+    ["eine zu viel", [...split, split[0]!], "Doppelt: Aufgabe t1."],
+  ])("ändert nichts, wenn von mehreren Positionen derselben Aufgabe %s kommt", async (_, positionen, message) => {
+    const c = await client();
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "split1", positionen } });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain(message);
+    expect(calls.map((x) => x.method)).toEqual(["GET"]);
     await c.close();
   });
 

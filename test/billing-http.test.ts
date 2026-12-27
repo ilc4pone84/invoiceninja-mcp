@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { NinjaClient } from "../src/ninja.js";
 import { createHttpServer } from "../src/server.js";
+import { inTurn, inTurnAll } from "../src/tools/safewrite.js";
 
 type Row = Record<string, unknown>;
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -23,6 +24,7 @@ const invoices: Record<string, Row> = {
   neu1: { id: "neu1", number: "", status_id: "1", line_items: [] },
   r1: { id: "r1", number: "RE-2026-004", status_id: "5", line_items: [{ task_id: "alt1" }, { notes: "Pauschale", task_id: "" }] },
   r2: { id: "r2", number: "RE-2026-005", status_id: "2", line_items: [] },
+  r3: { id: "r3", number: "RE-2026-006", status_id: "2", is_deleted: true, line_items: [] },
 };
 
 let calls: Array<{ method: string; url: URL; body?: Row }> = [];
@@ -149,6 +151,16 @@ describe("abrechnung_vorschau", () => {
     expect((await call("abrechnung_vorschau", { projekt_id: "p1" })).data.abrechenbar).toEqual({ aufgaben: [], stunden: 0, betrag: 0 });
   });
 
+  it("nennt bei einer gelöschten Rechnung das Löschen als Grund, nicht ihren Status", async () => {
+    tasks = [task("alt2", [log("2026-10-05", 4)], { invoice_id: "r3" })];
+    expect((await call("abrechnung_vorschau", { projekt_id: "p1" })).data.neu_abrechenbar).toMatchObject([{ rechnung_id: "r3", grund: "gelöscht", stunden: 4 }]);
+  });
+
+  it("weist auf eine unvollständige Vorschau hin", async () => {
+    tasks = Array.from({ length: 5001 }, () => task("fertig", [], { invoice_id: "r2" }));
+    expect((await call("abrechnung_vorschau", { projekt_id: "p1" })).data.hinweis).toBe("Mehr als 5000 Aufgaben, Vorschau unvollständig");
+  });
+
   it("lehnt ein ungültiges Datum vor dem ersten Aufruf ab", async () => {
     expect((await call("abrechnung_vorschau", { projekt_id: "p1", bis: "2026-02-30" })).text).toMatch(/Ungültiges Datum/);
     expect(calls).toEqual([]);
@@ -209,6 +221,16 @@ describe("rechnung_aus_zeiten_anlegen", () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it("blockiert sich bei entgegengesetzter Reihenfolge der Aufgaben nicht, wenn eine schon belegt ist", async () => {
+    let release = () => {};
+    const busy = inTurn("t2", () => new Promise<void>((r) => (release = r)));
+    const both = Promise.all([inTurnAll(["t2", "t1"], async () => "a"), inTurnAll(["t1", "t2"], async () => "b")]);
+    await new Promise((r) => setTimeout(r, 0)); // beide warten jetzt
+    release();
+    await busy;
+    expect(await both).toEqual(["a", "b"]);
+  });
+
   it("lässt während des Abrechnens keine Zeit in dieselbe Aufgabe nachtragen", async () => {
     afterRead = pause;
     const billing = call("rechnung_aus_zeiten_anlegen", args);
@@ -221,8 +243,9 @@ describe("rechnung_aus_zeiten_anlegen", () => {
 
   it("warnt, wenn eine Aufgabe nicht am Entwurf hängt", async () => {
     link = (body) => linkAll({ line_items: (body.line_items as Row[]).slice(0, 1) });
-    const r = await call("rechnung_aus_zeiten_anlegen", args);
-    expect(r.data.warnung).toMatch(/^Nicht mit dem Entwurf verknüpft: Aufgabe t2\./);
+    // alt1 hängt danach noch an ihrer stornierten Rechnung
+    const r = await call("rechnung_aus_zeiten_anlegen", { ...args, aufgabe_ids: ["t1", "t2", "alt1"] });
+    expect(r.data.warnung).toMatch(/^Nicht mit dem Entwurf verknüpft: Aufgabe t2, alt1\./);
     expect(notes[1]).toMatch(/^WARNUNG: Rechnungsentwurf neu1/);
   });
 
