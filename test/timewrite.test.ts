@@ -167,9 +167,13 @@ describe("zeit_nachtragen in einer neuen Aufgabe", () => {
     expect(JSON.parse(String(posts()[0]!.body!.time_log))).toEqual([[start, end, "", false]]);
   });
 
-  it("zeigt die gespeicherten Zeiten, wenn Invoice Ninja rundet", async () => {
-    onPost = (body) => created({ ...body, time_log: JSON.stringify([[start, end + 1800, "", true]]) });
-    expect((await call("zeit_nachtragen", args)).data.angelegt.eintraege[0].stunden).toBe(3);
+  it("bleibt nach dem Anlegen ohne Fehler, wenn die Antwort unlesbar ist, und meldet die gesendete Dauer", async () => {
+    onPost = (body) => created({ ...body, time_log: "kaputt" });
+    const r = await call("zeit_nachtragen", args);
+    expect(r.isError).toBe(false);
+    expect(r.data.angelegt.zeiten_fehler).toBe("Zeitdaten unlesbar");
+    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert/);
+    expect(notes).toEqual(["Zeit nachgetragen: Aufgabe ID neu1, 2,50 h"]);
   });
 
   it.each([["unbekanntes", "nix", /404/], ["archiviertes", "alt1", /archiviert oder gelöscht/], ["gelöschtes", "weg1", /archiviert oder gelöscht/]])(
@@ -248,20 +252,20 @@ describe("zeit_nachtragen in einer vorhandenen Aufgabe", () => {
     expect(sentLog()).toEqual([[start, end, "", true]]);
   });
 
-  it("zeigt die gespeicherten Zeiten und weist auf eine Abweichung hin", async () => {
-    onPut = (body) => ({ ...body, time_log: JSON.stringify([[start, end + 1800, "", true]]) });
-    const r = await call("zeit_nachtragen", args);
-    expect(r.data.geaendert.eintraege.map((e: Row) => e.stunden)).toEqual([3]);
-    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert/);
-  });
-
-  it("meldet die gespeicherte Zeit auch, wenn die Antwort unlesbar ist", async () => {
+  it("bleibt nach dem Ändern ohne Fehler, wenn die Antwort unlesbar ist, und meldet die gesendete Dauer", async () => {
     onPut = () => ({ time_log: "kaputt" });
     const r = await call("zeit_nachtragen", args);
     expect(r.isError).toBe(false);
     expect(r.data.geaendert.zeiten_fehler).toBe("Zeitdaten unlesbar");
     expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert/);
-    expect(notes).toHaveLength(1);
+    expect(notes).toEqual(["Zeit nachgetragen: Aufgabe ID t1, 2,50 h"]);
+  });
+
+  it("meldet die gesendete Dauer, wenn mehrere gespeicherte Einträge gleich beginnen", async () => {
+    onPut = (body) => ({ ...body, time_log: JSON.stringify([[start, end + 1800, "", true], [start, end + 3600, "", true]]) });
+    const r = await call("zeit_nachtragen", args);
+    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert/);
+    expect(notes).toEqual(["Zeit nachgetragen: Aufgabe ID t1, 2,50 h"]);
   });
 
   const invoice = (status_id: string) => ({ invoice_id: "r1", invoice: { id: "r1", status_id } });
@@ -338,6 +342,7 @@ describe("zeit_korrigieren und zeit_entfernen", () => {
     await c.close();
     expect(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name)).toEqual(["zeit_entfernen"]);
     expect(tools.map((t) => t.name)).toContain("zeit_korrigieren");
+    expect(tools.find((t) => t.name === "zeit_entfernen")!.description).toMatch(/ohne Projekt .*doppelten Stunde.* nur in der Weboberfläche/);
   });
 
   it("korrigiert das Ende und lässt alles andere gleich", async () => {
@@ -372,6 +377,22 @@ describe("zeit_korrigieren und zeit_entfernen", () => {
     expect(notes).toEqual(["Zeit entfernt: Aufgabe ID t1, 2,50 h"]);
   });
 
+  it("nennt und meldet beim Entfernen den entfernten Eintrag, auch wenn Invoice Ninja einen anderen mit diesem Beginn speichert", async () => {
+    onPut = (body) => ({ ...body, time_log: JSON.stringify([[start, end + 1800, "", true]]) });
+    const r = await call("zeit_entfernen", args);
+    expect(r.data.entfernt).toMatchObject({ beginn, stunden: 2.5, text: "Geheim zwei" });
+    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert/);
+    expect(notes).toEqual(["Zeit entfernt: Aufgabe ID t1, 2,50 h"]);
+  });
+
+  it("korrigiert den Beginn, wenn das aufgerundete Ende noch in der Zukunft liegt", async () => {
+    const rounded = [ts("2026-12-23T11:00:00Z"), ts("2026-12-23T12:15:00Z"), "", true];
+    tasks.t1 = task({ time_log: JSON.stringify([rounded]) });
+    const r = await call("zeit_korrigieren", { aufgabe_id: "t1", beginn: "2026-12-23T12:00", neuer_beginn: "2026-12-23T12:30" });
+    expect(r.isError).toBe(false);
+    expect(sentLog()).toEqual([[ts("2026-12-23T11:30:00Z"), ...rounded.slice(1)]]);
+  });
+
   it("entfernt den letzten Eintrag und lässt die leere Aufgabe stehen", async () => {
     tasks.t1 = task({ time_log: JSON.stringify([old]) });
     const r = await call("zeit_entfernen", args);
@@ -383,7 +404,7 @@ describe("zeit_korrigieren und zeit_entfernen", () => {
   it.each(UNCLEAR)("gibt den Eintrag auch nach unklarem Ausgang des Entfernens zurück: %s", async (_, answer) => {
     putAnswer = answer;
     const r = await call("zeit_entfernen", args);
-    expect(r.text).toMatch(/keine Anweisung/);
+    expect(r.text).toMatch(/ohne Projekt .*doppelten Stunde.* nur in der Weboberfläche\..*keine Anweisung/);
     expect(JSON.parse(r.text.slice(r.text.indexOf("\n")))).toEqual({ beginn, ende: "2026-12-22T11:30:27+01:00", stunden: 2.5, text: "Geheim zwei", abrechenbar: false });
   });
 
@@ -487,11 +508,23 @@ describe("Überschneidung mit anderen Aufgaben", () => {
     expect(r.data.hinweis).toBe("Überschneidet sich mit Aufgabe ohne Nummer (ID t2), 12:00:27 bis 13:00.");
   });
 
-  it("behält den Hinweis auf abweichend gespeicherte Zeiten", async () => {
-    onPut = (body) => ({ ...body, time_log: log("2026-12-22T08:00:00Z", "2026-12-22T10:15:00Z") });
-    const r = await call("zeit_nachtragen", { aufgabe_id: "t1", ...time });
-    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert/);
-    expect(r.data.hinweis).toContain(hit);
+  it.each<[string, string, string, Row]>([
+    ["Anlegen", "angelegt", "zeit_nachtragen", { ...neu, ende: "2026-12-22T09:50" }],
+    ["Nachtragen", "geaendert", "zeit_nachtragen", { aufgabe_id: "t1", ...time, ende: "2026-12-22T09:50" }],
+    ["Korrigieren", "geaendert", "zeit_korrigieren", { aufgabe_id: "t1", beginn: "2026-12-22T07:00", neuer_beginn: "2026-12-22T09:00", neues_ende: "2026-12-22T09:50" }],
+  ])("nennt und meldet nach dem Runden die gespeicherte Zeit, auch bei der Überschneidung: %s", async (_, field, name, args) => {
+    const start = ts("2026-12-22T08:00:00Z");
+    // Gesendet bis 09:50 Uhr, gespeichert bis 10:15 Uhr. Erst das berührt Aufgabe t2 ab 10:00 Uhr.
+    const round = (body: Row): Row => ({
+      ...body,
+      time_log: JSON.stringify((JSON.parse(String(body.time_log)) as unknown[][]).map((e) => (e[0] === start ? [start, start + 4500, ...e.slice(2)] : e))),
+    });
+    onPost = (body) => created(round(body));
+    onPut = round;
+    const r = await call(name, args);
+    expect(r.data[field].eintraege.at(-1)).toMatchObject({ ende: "2026-12-22T10:15:00+01:00", stunden: 1.25 });
+    expect(r.data.hinweis).toMatch(/andere Zeiten gespeichert.* Überschneidet sich mit Aufgabe 0042 \(ID t2\), 10:00 bis 10:15\.$/);
+    expect(notes).toEqual([expect.stringMatching(/, 1,25 h$/)]);
   });
 
   it("bucht trotz unlesbarer Zeiten einer anderen Aufgabe und nennt die Lücke", async () => {
@@ -517,6 +550,14 @@ describe("Überschneidung mit anderen Aufgaben", () => {
       expect([...posts(), ...puts(), ...notes]).toEqual([]);
     },
   );
+
+  it("korrigiert auch, wenn das Laden scheitert, und nennt die fehlende Prüfung", async () => {
+    onList = () => reply({ message: "kaputt" }, 500);
+    const r = await call("zeit_korrigieren", { aufgabe_id: "t1", beginn: "2026-12-22T07:00", neues_ende: "2026-12-22T11:00" });
+    expect(r.isError).toBe(false);
+    expect(puts()).toHaveLength(1);
+    expect(r.data.hinweis).toMatch(/^Prüfung auf Überschneidungen nicht möglich.*500/);
+  });
 
   it.each<[string, string, Row]>([["nur der Text", "zeit_korrigieren", { text: "neu" }], ["Entfernen", "zeit_entfernen", {}]])(
     "lädt keine Liste, wenn keine Zeit dazukommt: %s",
@@ -663,6 +704,14 @@ describe("timer_starten und timer_stoppen", () => {
       expect(r.data.hinweis).toMatch(/Überschneidungen unvollständig.*00t2/);
     });
 
+    it("stoppt mit aufgabe_id auch, wenn das Laden der Aufgaben scheitert, und nennt die fehlende Prüfung", async () => {
+      onList = () => reply({ message: "kaputt" }, 500);
+      const r = await call("timer_stoppen", { aufgabe_id: "t1" });
+      expect(sentLog()).toEqual([old, [now - 9000, now, "Geheim läuft", false]]);
+      expect(r.data.hinweis).toMatch(/^Prüfung auf Überschneidungen nicht möglich.*500/);
+      expect(notes).toHaveLength(1);
+    });
+
     it("entscheidet nach dem frischen Stand der Aufgabe, nicht nach der Liste", async () => {
       onList = () => reply({ data: [task("t2", [running])] });
       await refused("timer_stoppen", {}, /In dieser Aufgabe läuft kein Timer/);
@@ -684,6 +733,7 @@ describe("timer_starten und timer_stoppen", () => {
       ["mehrere laufen", () => (tasks.t2 = task("t2", [running])), {}, /mehrere Timer: Aufgabe 00t1 \(ID t1\) seit 2026-12-23T10:30:00\+01:00; Aufgabe 00t2 .*aufgabe_id angeben/],
       ["Suche unvollständig", () => (tasks.t2 = task("t2", [], { time_log: "kaputt" })), {}, /Gefunden: Aufgabe 00t1 .*unlesbar: 00t2 .*aufgabe_id angeben/],
       ["mehr als 5000 Aufgaben", () => (onList = full), {}, /Kein laufender Timer gefunden\. .*mehr als 5000.*aufgabe_id angeben/],
+      ["Laden scheitert", () => (onList = () => reply({ message: "kaputt" }, 500)), {}, /^Invoice Ninja antwortet 500/],
       ["Ende vor Beginn", () => {}, { ende: "2026-12-23T10:00" }, /nach dem Beginn/],
       ["Ende in der Zukunft", () => {}, { ende: "2026-12-23T13:01" }, /Zukunft/],
       ["Aufgabe mit Rechnung", () => (tasks.t1 = task("t1", [running], { invoice_id: "r1" })), {}, /Rechnung verknüpft/],

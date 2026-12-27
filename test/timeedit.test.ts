@@ -131,6 +131,16 @@ describe("changeEntry und removeEntry", () => {
   ])("lehnt ab: %s", (_, wrong, message) => {
     expect(() => changeEntry([a, b], a, { ...a, ...wrong }, 1000)).toThrow(message);
   });
+  it("lässt ein unverändertes Ende in der Zukunft stehen, aber keine neue Zeit dort zu", () => {
+    const rounded = { ...b, end: 1100 };
+    const change = (times: { start?: number; end?: number }) => () => changeEntry([a, rounded], rounded, { ...rounded, ...times }, 1000);
+    expect(change({ start: 250 })()).toEqual([a, { ...rounded, start: 250 }]);
+    expect(change({ end: 1000 })()).toEqual([a, { ...rounded, end: 1000 }]);
+    expect(change({ start: 1001 })).toThrow(/Zukunft/);
+    expect(change({ end: 1099 })).toThrow(/Zukunft/);
+    expect(change({ start: 1100 })).toThrow(/nach dem Beginn/);
+    expect(change({ start: 150 })).toThrow(/überschneidet/);
+  });
   it("ändert den Text auch bei einem Eintrag, dessen Zeiten nicht mehr durchgingen", () => {
     const odd = { ...b, end: b.start };
     expect(changeEntry([a, odd], odd, { ...odd, text: "neu" }, 1000)).toEqual([a, { ...odd, text: "neu" }]);
