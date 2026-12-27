@@ -26,6 +26,8 @@ type Position = z.infer<typeof position>;
 
 /** Position beim Ändern eines Rechnungsentwurfs. Ohne Standardmenge, damit eine fehlende Menge nicht still die Stunden ersetzt. */
 const linkedPosition = position.extend({
+  // Mehr als beim Anlegen, denn hier kommen auch lange Aufgabenbeschreibungen aus der Weboberfläche unverändert zurück.
+  text: text(20_000).describe("Beschreibung der Leistung"),
   menge: z.number().positive().max(1_000_000).optional().describe("Ohne Angabe bleibt die Menge einer verknüpften Position, sonst 1"),
   aufgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
   ausgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),

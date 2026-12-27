@@ -183,6 +183,16 @@ describe("MCP über HTTP", () => {
     await c.close();
   });
 
+  it("nimmt lange Aufgabenbeschreibungen unverändert zurück", async () => {
+    const c = await client();
+    const long = "x".repeat(5000);
+    const positionen = linked.map((p) => (p.aufgabe_id ? { ...p, text: long } : p));
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", positionen } });
+    expect(r.isError).toBeFalsy();
+    expect((calls.find((x) => x.method === "PUT")!.body!.line_items as Array<Record<string, unknown>>)[1]!.notes).toBe(long);
+    await c.close();
+  });
+
   it("ändert andere Felder, ohne die Positionen zu senden", async () => {
     const c = await client();
     await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", leistungszeitraum: "Dezember 2026" } });
