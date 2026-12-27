@@ -7,8 +7,8 @@ import type { Notifier } from "../notify.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 
-const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
-const UPDATE = { ...WRITE, idempotentHint: true } as const;
+export const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+export const UPDATE = { ...WRITE, idempotentHint: true } as const;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum als JJJJ-MM-TT");
 const id = z.string().regex(/^[A-Za-z0-9]{1,32}$/, "ID aus Invoice Ninja");
 const text = (max: number) => z.string().max(max);
@@ -47,7 +47,7 @@ function lineItems(ps: Position[]) {
   }));
 }
 
-function marked(marker: string, note?: string): string {
+export function marked(marker: string, note?: string): string {
   return note ? `${marker}\n${note}` : marker;
 }
 
