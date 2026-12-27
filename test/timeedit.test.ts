@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeEntry, checkEntry, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog } from "../src/timeedit.js";
+import { changeEntry, checkEntry, findOverlaps, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog } from "../src/timeedit.js";
 
 const BERLIN = "Europe/Berlin";
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -139,5 +139,34 @@ describe("changeEntry und removeEntry", () => {
     expect(removeEntry(all, a)).toEqual([b, running]);
     expect(removeEntry([a], a)).toEqual([]);
     expect(() => removeEntry(all, running)).toThrow(/läuft noch.*Stoppen/);
+  });
+});
+
+describe("findOverlaps", () => {
+  const e = (start: number, end: number | null) => ({ start, end, text: "", billable: true });
+  const find = (other: ReturnType<typeof e>, entry = e(100, 200)) =>
+    findOverlaps([{ task: { id: "t2" }, entries: [other] }], "t1", entry, 150).map(({ task, from, to }) => [task.id, from, to]);
+
+  it.each([
+    ["davor angrenzend", e(50, 100)],
+    ["danach angrenzend", e(200, 300)],
+    ["ohne Dauer", e(120, 120)],
+  ])("keine Überschneidung: %s", (_, other) => {
+    expect(find(other)).toEqual([]);
+  });
+  it.each([
+    ["ragt hinein", e(50, 101), [100, 101]],
+    ["umschließt", e(50, 300), [100, 200]],
+    ["liegt darin", e(120, 130), [120, 130]],
+    ["läuft, zählt bis jetzt", e(120, null), [120, 150]],
+  ])("nennt den gemeinsamen Zeitraum: %s", (_, other, span) => {
+    expect(find(other)).toEqual([["t2", ...span]]);
+  });
+  it("zählt auch einen laufenden neuen Eintrag nur bis jetzt", () => {
+    expect(find(e(120, 300), e(100, null))).toEqual([["t2", 120, 150]]);
+    expect(find(e(150, 300), e(100, null))).toEqual([]);
+  });
+  it("lässt die eigene Aufgabe weg", () => {
+    expect(findOverlaps([{ task: { id: "t1" }, entries: [e(100, 200)] }], "t1", e(100, 200), 300)).toEqual([]);
   });
 });

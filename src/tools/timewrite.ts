@@ -3,12 +3,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { NinjaError, type NinjaClient } from "../ninja.js";
 import type { Notifier } from "../notify.js";
-import { changeEntry, checkEntry, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog } from "../timeedit.js";
-import { parseLog, seconds, standOf, type Entry } from "../timelog.js";
+import { changeEntry, checkEntry, findOverlaps, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog } from "../timeedit.js";
+import { parseLog, seconds, standOf, toLocal, type Entry } from "../timelog.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 import { id } from "./read.js";
-import { entryDetail, nowSeconds, taskDetail } from "./times.js";
+import { entryDetail, loadActiveTasks, names, nowSeconds, taskDetail } from "./times.js";
 import { UPDATE, WRITE } from "./write.js";
 
 const fmtHours = (sec: number) => (sec / 3600).toFixed(2).replace(".", ",");
@@ -92,6 +92,19 @@ function storedAs(task: Ninja, sent: Entry[]): boolean {
   }
 }
 
+const joinHints = (...hints: Array<string | false | undefined>) => hints.filter(Boolean).join(" ") || undefined;
+
+/** Nennt andere Aufgaben, die dieselbe Zeit belegen, und ob die Prüfung unvollständig ist. */
+function overlapHint({ tasks, unreadable, truncated }: Awaited<ReturnType<typeof loadActiveTasks>>, ownId: unknown, entry: Entry, zone: string, now: number) {
+  const clock = (t: number) => toLocal(t, zone).slice(11, 19).replace(/:00$/, "");
+  const hits = findOverlaps(tasks, ownId, entry, now).map((x) => `Aufgabe ${x.task.number || "ohne Nummer"} (ID ${x.task.id}), ${clock(x.from)} bis ${clock(x.to)}`);
+  return joinHints(
+    hits.length > 0 && `Überschneidet sich mit ${hits.join("; ")}.`,
+    unreadable.length > 0 && `Prüfung auf Überschneidungen unvollständig, Zeiten unlesbar: ${names(unreadable)}.`,
+    truncated && "Prüfung auf Überschneidungen unvollständig, es gibt mehr als 5000 Aufgaben.",
+  );
+}
+
 export function registerTimeWriteTools(server: McpServer, ninja: NinjaClient, notify: Notifier, zone: string) {
   const localTime = z
     .string()
@@ -112,15 +125,17 @@ export function registerTimeWriteTools(server: McpServer, ninja: NinjaClient, no
     taskId: string,
     now: number,
     change: (entries: Entry[]) => Change | string,
-    { needsProject = false } = {},
+    { needsProject = false, checkOverlap = false } = {},
   ) {
+    // Vor changeTimes: Scheitert das Laden, ist nichts gebucht, und zwischen Lesen und Schreiben der Aufgabe vergeht keine Zeit.
+    const active = checkOverlap ? await loadActiveTasks(ninja) : undefined;
     const done = await changeTimes(ninja, taskId, change, { needsProject });
     if (typeof done === "string") return f.errorResult(done);
     await notify(message(verb, taskId, done.entry, now));
     return f.result({
       entfernt: verb === "entfernt" ? entryDetail(done.entry, zone, now) : undefined,
       geaendert: taskDetail(done.task, zone, now),
-      hinweis: done.hinweis,
+      hinweis: joinHints(done.hinweis, active && overlapHint(active, done.task.id, done.entry, zone, now)),
       zeitzone: zone,
     });
   }
@@ -145,7 +160,7 @@ export function registerTimeWriteTools(server: McpServer, ninja: NinjaClient, no
       title: "Zeit nachtragen",
       description:
         "Trägt eine vergangene Zeit nach, entweder in einer vorhandenen Aufgabe (aufgabe_id) oder in einer neuen (projekt_id und beschreibung). Vorher mit aufgaben_auflisten nach einer passenden Aufgabe suchen. " +
-        "Eine vorhandene Aufgabe braucht ein Projekt und darf mit keiner Rechnung verknüpft sein, ihre übrigen Zeiten bleiben gleich. Eine neue Aufgabe braucht ein aktives Projekt aus projekte_auflisten.",
+        "Eine vorhandene Aufgabe braucht ein Projekt und darf mit keiner Rechnung verknüpft sein, ihre übrigen Zeiten bleiben gleich. Eine neue Aufgabe braucht ein aktives Projekt aus projekte_auflisten. Belegt eine andere Aufgabe dieselbe Zeit, wird trotzdem gebucht, und 'hinweis' nennt sie.",
       inputSchema: {
         aufgabe_id: id.optional().describe("vorhandene Aufgabe, dann ohne projekt_id und beschreibung"),
         projekt_id: id.optional().describe("Projekt der neuen Aufgabe, nur zusammen mit beschreibung"),
@@ -163,7 +178,7 @@ export function registerTimeWriteTools(server: McpServer, ninja: NinjaClient, no
       checkEntry(entry, now);
 
       if (aufgabe_id && !projekt_id && !beschreibung) {
-        return changeOne("nachgetragen", aufgabe_id, now, (entries) => ({ next: insertEntry(entries, entry), entry }), { needsProject: true });
+        return changeOne("nachgetragen", aufgabe_id, now, (entries) => ({ next: insertEntry(entries, entry), entry }), { needsProject: true, checkOverlap: true });
       }
       if (aufgabe_id || !projekt_id || !beschreibung) {
         return f.errorResult("Bitte entweder aufgabe_id angeben oder projekt_id mit beschreibung für eine neue Aufgabe.");
@@ -174,10 +189,11 @@ export function registerTimeWriteTools(server: McpServer, ninja: NinjaClient, no
       if (project.is_deleted || project.archived_at) {
         return f.errorResult(`Projekt ${projekt_id} ist archiviert oder gelöscht. Es wurde nichts eingetragen.`);
       }
+      const active = await loadActiveTasks(ninja);
       const task = await createTask(ninja, { project_id: projekt_id, description: beschreibung, time_log: serializeLog([entry]) });
       await notify(message("nachgetragen", task.id, entry, now));
       // Aus der Antwort, weil Invoice Ninja Zeiten beim Speichern runden kann.
-      return f.result({ angelegt: taskDetail(task, zone, now), zeitzone: zone });
+      return f.result({ angelegt: taskDetail(task, zone, now), hinweis: overlapHint(active, task.id, entry, zone, now), zeitzone: zone });
     },
   );
 
@@ -207,7 +223,7 @@ export function registerTimeWriteTools(server: McpServer, ninja: NinjaClient, no
         const entry: Entry = { start: start || old.start, end: end || old.end, text: text ?? old.text, billable: abrechenbar ?? old.billable };
         return { next: changeEntry(entries, old, entry, now), entry };
       });
-      return changeOne("geändert", aufgabe_id, now, change);
+      return changeOne("geändert", aufgabe_id, now, change, { checkOverlap: Boolean(neuer_beginn || neues_ende) });
     },
   );
 

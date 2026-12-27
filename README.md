@@ -21,7 +21,7 @@ Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_aufl
 
 Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entwurf_anlegen`, `angebot_entwurf_aendern`, `ausgabe_anlegen`, `kunde_anlegen`, `projekt_anlegen`, `projekt_aendern`, `zeit_nachtragen`, `zeit_korrigieren`, `zeit_entfernen`.
 
-`zeit_nachtragen` bucht auf eine vorhandene Aufgabe (`aufgabe_id`) oder legt eine neue an (`projekt_id` und `beschreibung`). Eine vorhandene Aufgabe braucht ein Projekt. Das Werkzeug nimmt Ortszeit in `TIMEZONE` ohne Versatz (`2026-12-22T09:00`) und lehnt Uhrzeiten ab, die es wegen der Zeitumstellung nicht oder doppelt gibt.
+`zeit_nachtragen` bucht auf eine vorhandene Aufgabe (`aufgabe_id`) oder legt eine neue an (`projekt_id` und `beschreibung`). Eine vorhandene Aufgabe braucht ein Projekt. Das Werkzeug nimmt Ortszeit in `TIMEZONE` ohne Versatz (`2026-12-22T09:00`) und lehnt Uhrzeiten ab, die es wegen der Zeitumstellung nicht oder doppelt gibt. Belegt eine andere aktive Aufgabe dieselbe Zeit, wird trotzdem gebucht, und das Ergebnis weist darauf hin. Das gilt auch für neue Zeiten beim Korrigieren.
 
 `zeit_korrigieren` und `zeit_entfernen` ändern genau einen Eintrag. Sie finden ihn über `aufgabe_id` und den bisherigen Beginn, so wie `aufgabe_anzeigen` ihn ausgibt (`2026-12-22T09:00:27+01:00`), ohne Versatz gilt Ortszeit. Passt kein Eintrag genau, nennt der Fehler alle Einträge der Aufgabe. Das Entfernen gibt den vollständigen Eintrag zurück. Ein laufender Eintrag bekommt hier kein Ende und lässt sich erst nach dem Stoppen entfernen.
 

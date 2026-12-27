@@ -1,5 +1,5 @@
 // Baut und prüft Zeiteinträge für time_log, ohne Netzzugriff. Alle Zeiten sind Unix-Sekunden.
-import { offsetAt, toLocal, type Entry } from "./timelog.js";
+import { offsetAt, toLocal, type Entry, type TaskLog } from "./timelog.js";
 
 const DAY = 86_400;
 
@@ -53,6 +53,16 @@ export function insertEntry(entries: Entry[], entry: Entry): Entry[] {
     throw new Error("Die Zeit überschneidet sich mit einem vorhandenen Eintrag dieser Aufgabe. aufgabe_anzeigen nennt alle Einträge.");
   }
   return [...entries, entry].sort((a, b) => a.start - b.start);
+}
+
+/** Welche anderen Aufgaben als ownId die Zeit von entry belegen und von wann bis wann. Laufende Einträge zählen bis now, angrenzende nicht. */
+export function findOverlaps(tasks: TaskLog[], ownId: unknown, entry: Entry, now: number) {
+  return tasks
+    .filter(({ task }) => task.id !== ownId)
+    .flatMap(({ task, entries }) =>
+      entries.map((e) => ({ task, from: Math.max(e.start, entry.start), to: Math.min(e.end ?? now, entry.end ?? now) })),
+    )
+    .filter((x) => x.from < x.to);
 }
 
 /** Wirft, wenn das Ende nicht nach dem Beginn oder in der Zukunft liegt. */

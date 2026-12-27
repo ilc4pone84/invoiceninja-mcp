@@ -9,6 +9,12 @@ export interface Entry {
   billable: boolean;
 }
 
+/** Aufgabe mit ihren gelesenen Zeiten */
+export interface TaskLog {
+  task: Ninja;
+  entries: Entry[];
+}
+
 function timestamp(v: unknown): number {
   const x = typeof v === "string" && v.trim() ? Number(v) : v;
   if (typeof x !== "number" || !Number.isInteger(x) || x < 0) throw new Error("Zeitdaten unlesbar");
