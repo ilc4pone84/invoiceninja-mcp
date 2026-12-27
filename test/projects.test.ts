@@ -99,7 +99,7 @@ describe("Projekte lesen", () => {
   });
 
   it("weist auf eine unvollständige Liste hin", async () => {
-    listed = Array.from({ length: 5000 }, () => projects.p1!);
+    listed = Array.from({ length: 5001 }, () => projects.p1!);
     const r = await call("projekte_auflisten", { pro_seite: 1 });
     expect(r.text).toContain("Liste unvollständig");
   });
