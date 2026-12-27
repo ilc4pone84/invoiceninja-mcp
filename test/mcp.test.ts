@@ -191,8 +191,8 @@ describe("MCP über HTTP", () => {
   });
 
   const split = [
-    { text: "Konzept neu", preis: 90, aufgabe_id: "t1" },
-    { text: "Umsetzung neu", preis: 70, aufgabe_id: "t1" },
+    { text: "Konzept neu", menge: 4, preis: 90, aufgabe_id: "t1" },
+    { text: "Umsetzung neu", menge: 1, preis: 70, aufgabe_id: "t1" },
   ];
 
   it("ändert mehrere Positionen derselben Aufgabe einzeln", async () => {
@@ -200,7 +200,7 @@ describe("MCP über HTTP", () => {
     const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "split1", positionen: split } });
     expect(r.isError).toBeFalsy();
     expect(calls.find((x) => x.method === "PUT")!.body!.line_items).toEqual([
-      { type_id: "2", notes: "Konzept neu", quantity: 2, cost: 90, task_id: "t1", expense_id: "" },
+      { type_id: "2", notes: "Konzept neu", quantity: 4, cost: 90, task_id: "t1", expense_id: "" },
       { type_id: "2", notes: "Umsetzung neu", quantity: 1, cost: 70, task_id: "t1", expense_id: "" },
     ]);
     await c.close();
@@ -209,6 +209,7 @@ describe("MCP über HTTP", () => {
   it.each([
     ["eine zu wenig", split.slice(0, 1), "Es fehlen: Aufgabe t1."],
     ["eine zu viel", [...split, split[0]!], "Doppelt: Aufgabe t1."],
+    ["eine ohne Menge", [split[0]!, { ...split[1]!, menge: undefined }], "Sie fehlt bei: Aufgabe t1."],
   ])("ändert nichts, wenn von mehreren Positionen derselben Aufgabe %s kommt", async (_, positionen, message) => {
     const c = await client();
     const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "split1", positionen } });

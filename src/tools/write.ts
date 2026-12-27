@@ -28,7 +28,7 @@ type Position = z.infer<typeof position>;
 const linkedPosition = position.extend({
   // Mehr als beim Anlegen, denn hier kommen auch lange Aufgabenbeschreibungen aus der Weboberfläche unverändert zurück.
   text: text(20_000).describe("Beschreibung der Leistung"),
-  menge: z.number().positive().max(1_000_000).optional().describe("Ohne Angabe bleibt die Menge einer verknüpften Position, sonst 1"),
+  menge: z.number().positive().max(1_000_000).optional().describe("Ohne Angabe bleibt die Menge einer verknüpften Position, sonst 1. Pflicht, wenn mehrere Positionen dieselbe aufgabe_id oder ausgabe_id tragen"),
   aufgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
   ausgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
 });
@@ -65,7 +65,8 @@ const linkOf = (task: unknown, expense: unknown) => [task && `Aufgabe ${task}`, 
 /**
  * Neue Positionen für einen Entwurf, an dem Aufgaben oder Ausgaben hängen. Invoice Ninja löst beim Speichern jede Verknüpfung,
  * die in den Positionen fehlt, und die Zeit ließe sich doppelt abrechnen. Weicht die Eingabe ab, ist das Ergebnis die Ablehnung als string.
- * Tragen mehrere Positionen dieselbe Verknüpfung, gehören sie in ihrer Reihenfolge zusammen.
+ * Tragen mehrere Positionen dieselbe Verknüpfung, gehören sie in ihrer Reihenfolge zusammen und brauchen eine Menge.
+ * Sonst bekäme bei vertauschter Reihenfolge jede still die Menge der anderen.
  */
 function relinkedItems(current: Ninja[], ps: LinkedPosition[]): Ninja[] | string {
   const before = new Map<string, Ninja[]>();
@@ -82,6 +83,10 @@ function relinkedItems(current: Ninja[], ps: LinkedPosition[]): Ninja[] | string
   ].flatMap(([label, keys]) => (keys!.length ? [`${label}: ${[...new Set(keys)].join(", ")}.`] : []));
   if (problems.length) {
     return `Die Verknüpfungen am Entwurf müssen gleich bleiben. ${problems.join(" ")} Es wurde nichts geändert. rechnung_anzeigen nennt je Position aufgabe_id und ausgabe_id. Eine Aufgabe herausnehmen geht nur in der Weboberfläche.`;
+  }
+  const unclear = ps.filter((p) => p.menge === undefined).map((p) => linkOf(p.aufgabe_id, p.ausgabe_id)).filter((k) => (before.get(k)?.length ?? 0) > 1);
+  if (unclear.length) {
+    return `Mehrere Positionen am Entwurf tragen dieselbe Verknüpfung, dann braucht jede davon eine menge. Sie fehlt bei: ${[...new Set(unclear)].join(", ")}. Es wurde nichts geändert. rechnung_anzeigen nennt die bisherigen Mengen.`;
   }
   return ps.map((p) => {
     const old = before.get(linkOf(p.aufgabe_id, p.ausgabe_id))?.shift();
@@ -157,7 +162,7 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
       `${kind}_entwurf_aendern`,
       {
         title: `${label} ändern`,
-        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein, mehrere mit derselben ID in derselben Reihenfolge. Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
+        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein, mehrere mit derselben ID in derselben Reihenfolge und jede mit menge. Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
         inputSchema: {
           [`${kind}_id`]: id,
           ...documentFields,
