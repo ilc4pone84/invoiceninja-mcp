@@ -24,7 +24,18 @@ const position = z.object({
 });
 type Position = z.infer<typeof position>;
 
-const documentFields = {
+/** Position beim Ändern eines Rechnungsentwurfs. Ohne Standardmenge, damit eine fehlende Menge nicht still die Stunden ersetzt. */
+const linkedPosition = position.extend({
+  // Mehr als beim Anlegen, denn hier kommen auch lange Aufgabenbeschreibungen aus der Weboberfläche unverändert zurück.
+  text: text(20_000).describe("Beschreibung der Leistung"),
+  menge: z.number().positive().max(1_000_000).optional().describe("Ohne Angabe bleibt die Menge einer verknüpften Position, sonst 1"),
+  rabatt: position.shape.rabatt.describe("Rabatt in Prozent. Ohne Angabe oder mit dem Wert aus rechnung_anzeigen bleibt der Rabatt einer verknüpften Position, auch ein Betragsrabatt"),
+  aufgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
+  ausgabe_id: id.optional().describe("unverändert aus rechnung_anzeigen"),
+});
+type LinkedPosition = z.infer<typeof linkedPosition>;
+
+export const documentFields = {
   positionen: z.array(position).min(1).max(100),
   datum: date.optional().describe("Dokumentdatum, Standard heute"),
   faellig: date.optional().describe("Fälligkeit (Rechnung) oder gültig bis (Angebot)"),
@@ -32,6 +43,8 @@ const documentFields = {
   private_notiz: text(5000).optional().describe("nur intern"),
   bestellnummer: text(100).optional(),
 };
+
+export const leistungszeitraum = text(100).trim().min(1).optional().describe("Pflichtangabe auf der Rechnung, z. B. November 2026 oder 10.–21.11.2026");
 
 function lineItems(ps: Position[]) {
   return ps.map((p) => ({
@@ -47,17 +60,64 @@ function lineItems(ps: Position[]) {
   }));
 }
 
+/** Die Verknüpfung einer Position, z. B. "Aufgabe t1". Leer ohne Verknüpfung. */
+const linkOf = (task: unknown, expense: unknown) => [task && `Aufgabe ${task}`, expense && `Ausgabe ${expense}`].filter(Boolean).join(" mit ");
+
+/**
+ * Neue Positionen für einen Entwurf, an dem Aufgaben oder Ausgaben hängen. Invoice Ninja löst beim Speichern jede Verknüpfung,
+ * die in den Positionen fehlt, und die Zeit ließe sich doppelt abrechnen. Weicht die Eingabe ab, ist das Ergebnis die Ablehnung als string.
+ * Tragen schon am Entwurf mehrere Positionen dieselbe Verknüpfung, ist nicht eindeutig, welche gemeint ist. Dann wird immer abgelehnt.
+ */
+function relinkedItems(current: Ninja[], ps: LinkedPosition[]): Ninja[] | string {
+  const links = current.map((li) => linkOf(li.task_id, li.expense_id)).filter(Boolean);
+  const repeated = (keys: string[]) => keys.filter((k, i) => keys.indexOf(k) !== i);
+  const ambiguous = [...new Set(repeated(links))];
+  if (ambiguous.length) {
+    return `Am Entwurf tragen mehrere Positionen dieselbe Verknüpfung: ${ambiguous.join(", ")}. Seine Positionen lassen sich nur in der Weboberfläche ändern. Es wurde nichts geändert.`;
+  }
+  const before = new Map(current.map((li) => [linkOf(li.task_id, li.expense_id), li]));
+  before.delete("");
+  const after = ps.map((p) => linkOf(p.aufgabe_id, p.ausgabe_id)).filter(Boolean);
+  const problems = [
+    ["Es fehlen", links.filter((k) => !after.includes(k))],
+    ["Nicht am Entwurf", after.filter((k) => !before.has(k))],
+    ["Doppelt", repeated(after)],
+  ].flatMap(([label, keys]) => (keys!.length ? [`${label}: ${[...new Set(keys)].join(", ")}.`] : []));
+  if (problems.length) {
+    return `Die Verknüpfungen am Entwurf müssen gleich bleiben. ${problems.join(" ")} Es wurde nichts geändert. rechnung_anzeigen nennt je Position aufgabe_id und ausgabe_id. Eine Aufgabe herausnehmen geht nur in der Weboberfläche.`;
+  }
+  return ps.map((p) => {
+    const old = before.get(linkOf(p.aufgabe_id, p.ausgabe_id));
+    if (!old) return lineItems([{ ...p, menge: p.menge ?? 1 }])[0]!;
+    // rechnung_anzeigen nennt nicht, ob der Rabatt Prozent oder Betrag ist. Derselbe Wert lässt ihn deshalb, wie er ist.
+    const rabatt = p.rabatt === Number(old.discount) ? undefined : p.rabatt;
+    // Nur Angegebenes ersetzen, alles andere bleibt, zum Beispiel der Typ „Aufgabe“ und die Steuer.
+    const changes = {
+      notes: p.text,
+      cost: p.preis,
+      quantity: p.menge,
+      product_key: p.produkt,
+      discount: rabatt,
+      is_amount_discount: rabatt === undefined ? undefined : false,
+      tax_name1: p.steuer_name,
+      tax_rate1: p.steuer_satz,
+    };
+    return { ...old, ...Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== undefined)) };
+  });
+}
+
 export function marked(marker: string, note?: string): string {
   return note ? `${marker}\n${note}` : marker;
 }
 
-function documentBody(
+export function documentBody(
   marker: string,
-  a: { positionen?: Position[]; datum?: string; faellig?: string; oeffentliche_notiz?: string; private_notiz?: string; bestellnummer?: string },
+  a: { positionen?: Position[]; leistungszeitraum?: string; datum?: string; faellig?: string; oeffentliche_notiz?: string; private_notiz?: string; bestellnummer?: string },
   existingPrivate?: string,
 ) {
   const body: Record<string, unknown> = {};
   if (a.positionen) body.line_items = lineItems(a.positionen);
+  if (a.leistungszeitraum !== undefined) body.custom_value1 = a.leistungszeitraum;
   if (a.datum) body.date = a.datum;
   if (a.faellig) body.due_date = a.faellig;
   if (a.oeffentliche_notiz !== undefined) body.public_notes = a.oeffentliche_notiz;
@@ -70,7 +130,7 @@ function documentBody(
   return body;
 }
 
-const fmt = (x: unknown) => Number(x ?? 0).toFixed(2);
+export const fmt = (x: unknown) => Number(x ?? 0).toFixed(2);
 
 export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify: Notifier, marker: string) {
   for (const kind of ["rechnung", "angebot"] as const) {
@@ -82,8 +142,8 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
       `${kind}_entwurf_anlegen`,
       {
         title: `${label} anlegen`,
-        description: `Legt einen ${label} für einen vorhandenen Kunden an. Er wird nicht versendet. Versenden und Festschreiben macht Jonas in der Weboberfläche.`,
-        inputSchema: { kunde_id: id, ...documentFields },
+        description: `Legt einen ${label} für einen vorhandenen Kunden an. Er wird nicht versendet. Versenden und Festschreiben macht Jonas in der Weboberfläche.${kind === "rechnung" ? " Für erfasste Zeiten stattdessen rechnung_aus_zeiten_anlegen, sonst bleiben sie offen und lassen sich doppelt abrechnen. Festpreise und Abschläge als freie Position, mit leistungszeitraum." : ""}`,
+        inputSchema: { kunde_id: id, ...documentFields, ...(kind === "rechnung" ? { leistungszeitraum } : {}) },
         annotations: WRITE,
       },
       async ({ kunde_id, ...a }) => {
@@ -102,11 +162,13 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
       `${kind}_entwurf_aendern`,
       {
         title: `${label} ändern`,
-        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Hängen Aufgaben am Entwurf, werden neue Positionen abgelehnt, die übrigen Felder bleiben änderbar." : ""}`,
+        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Verknüpfte Positionen müssen dabei mit ihrer aufgabe_id oder ausgabe_id aus rechnung_anzeigen alle wieder dabei sein. Tragen am Entwurf mehrere Positionen dieselbe ID, geht das nur in der Weboberfläche. Aufgaben lassen sich hier weder herausnehmen noch ergänzen." : ""}`,
         inputSchema: {
           [`${kind}_id`]: id,
           ...documentFields,
-          positionen: documentFields.positionen.optional(),
+          ...(kind === "rechnung"
+            ? { positionen: z.array(linkedPosition).min(1).max(500).optional(), leistungszeitraum }
+            : { positionen: documentFields.positionen.optional() }),
         },
         annotations: UPDATE,
       },
@@ -116,12 +178,10 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
         if (String(cur.status_id) !== "1" || cur.is_deleted || cur.archived_at) {
           return f.errorResult(`${docId} ist kein offener Entwurf (Status ${cur.status_id}). Nur Entwürfe dürfen geändert werden.`);
         }
-        // Neue Positionen tragen keine task_id, Invoice Ninja löst die Aufgaben dann von der Rechnung.
-        // Sie wären wieder änderbar und könnten doppelt abgerechnet werden.
-        if (kind === "rechnung" && args.positionen && ((cur.line_items ?? []) as Ninja[]).some((p) => p.task_id)) {
-          return f.errorResult("Am Entwurf hängen Aufgaben. Positionen bitte in der Weboberfläche ändern.");
-        }
+        const relinked = kind === "rechnung" && args.positionen ? relinkedItems((cur.line_items ?? []) as Ninja[], args.positionen as LinkedPosition[]) : undefined;
+        if (typeof relinked === "string") return f.errorResult(relinked);
         const body = documentBody(marker, args as Parameters<typeof documentBody>[1], String(cur.private_notes ?? ""));
+        if (relinked) body.line_items = relinked;
         const r = await ninja.put<{ data: Ninja }>(`${path}/${docId}`, body);
         await notify(`${label} geändert: ID ${docId}, Betrag ${fmt(r.data.amount)}`);
         return f.result({ geaendert: detail(r.data) });

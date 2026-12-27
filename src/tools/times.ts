@@ -7,7 +7,8 @@ import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 import { date, id, page, paging, READ } from "./read.js";
 
-const INCLUDE = "client,project,status,invoice";
+/** Alles, was standOf und rateOf brauchen, dazu Kunde und Status */
+export const INCLUDE = "client,project,status,invoice";
 const hours = (sec: number) => f.round2(sec / 3600);
 export const names = (ts: Ninja[]) => ts.map((t) => `${t.number || "ohne Nummer"} (${t.id})`).join(", ");
 export const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -104,6 +105,7 @@ function totals(t: Totals) {
     offen: sum(t.billable.offen),
     im_entwurf: sum(t.billable["im Entwurf"]),
     abgerechnet: sum(t.billable.abgerechnet),
+    festpreis: t.billable.festpreis.seconds ? sum(t.billable.festpreis) : undefined,
     stand_unbekannt: t.billable.unbekannt.seconds ? sum(t.billable.unbekannt) : undefined,
     nicht_abrechenbar: hours(t.nonBillable),
     gesamt: hours(billable.reduce((a, x) => a + x.seconds, t.nonBillable)),
@@ -222,7 +224,7 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
     {
       title: "Stunden auswerten",
       description:
-        "Stunden und Beträge je Projekt in einem Zeitraum: offen, im Entwurf, abgerechnet und nicht abrechenbar, dazu das Kontingent seit Projektbeginn. Einträge über den Rand zählen anteilig, laufende Timer bis jetzt, archivierte Aufgaben zählen mit.",
+        "Stunden und Beträge je Projekt in einem Zeitraum: offen, im Entwurf, abgerechnet und nicht abrechenbar, Stunden aus Festpreisprojekten getrennt unter 'festpreis', dazu das Kontingent seit Projektbeginn. Einträge über den Rand zählen anteilig, laufende Timer bis jetzt, archivierte Aufgaben zählen mit.",
       inputSchema: { von: date, bis: date.describe("letzter Tag, zählt ganz mit"), projekt_id: id.optional(), kunde_id: id.optional() },
       annotations: READ,
     },

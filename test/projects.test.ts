@@ -16,8 +16,8 @@ let calls: Call[] = [];
 let notes: string[] = [];
 const MARKER = "Angelegt von Claude über MCP";
 const projects: Record<string, Record<string, unknown>> = {
-  p1: { id: "p1", number: "0001", name: "Relaunch", client_id: "c1", client: { name: "Kunde Eins" }, task_rate: 90, budgeted_hours: 40, budgeted_amount: 3600, due_date: "2027-03-31", private_notes: "eigene Notiz" },
-  p2: { id: "p2", number: "0002", name: "Wartung", client_id: "c2", client: { name: "Kunde Zwei" }, task_rate: 0, budgeted_hours: 0, budgeted_amount: 0, private_notes: `${MARKER}\nalt` },
+  p1: { id: "p1", number: "0001", name: "Relaunch", client_id: "c1", client: { name: "Kunde Eins" }, custom_value1: "Festpreis", task_rate: 90, budgeted_hours: 40, budgeted_amount: 3600, due_date: "2027-03-31", private_notes: "eigene Notiz" },
+  p2: { id: "p2", number: "0002", name: "Wartung", client_id: "c2", client: { name: "Kunde Zwei" }, custom_value1: "Pauschal", task_rate: 0, budgeted_hours: 0, budgeted_amount: 0, private_notes: `${MARKER}\nalt` },
   p3: { id: "p3", number: "0003", name: "Shop", client_id: "c1", client: { name: "Kunde Eins" }, task_rate: 0 },
   alt1: { id: "alt1", name: "Alt", client_id: "c1", task_rate: 80, archived_at: 1700000000 },
   weg1: { id: "weg1", name: "Weg", client_id: "c1", task_rate: 80, is_deleted: true },
@@ -104,6 +104,12 @@ describe("Projekte lesen", () => {
     expect(r.text).toContain("Liste unvollständig");
   });
 
+  it("zeigt die Abrechnungsart und nennt fehlende und unbekannte", async () => {
+    const r = await call("projekte_auflisten", {});
+    const arten = [...r.text.matchAll(/"abrechnungsart": "(.*)"/g)].map((m) => m[1]);
+    expect(arten).toEqual(["Festpreis", "unbekannter Wert „Pauschal“", expect.stringMatching(/^nicht gesetzt/)]);
+  });
+
   it("zeigt ein Projekt mit Notiz", async () => {
     const r = await call("projekt_anzeigen", { projekt_id: "p1" });
     expect(calls[0]!.url.pathname).toBe("/api/v1/projects/p1");
@@ -143,6 +149,17 @@ describe("Projekte schreiben", () => {
     expect(calls.find((x) => x.method === "PUT")!.body).toEqual({ budgeted_hours: 50 });
     expect(r.text).not.toContain("Aufgaben mit eigenem Satz behalten ihn");
     expect(notes).toEqual(["Projekt geändert: ID p1"]);
+  });
+
+  it("setzt die Abrechnungsart beim Anlegen und Ändern und lässt nur die zwei Werte zu", async () => {
+    await call("projekt_anlegen", { kunde_id: "c1", name: "Neu", abrechnungsart: "Time & Material" });
+    const r = await call("projekt_aendern", { projekt_id: "p3", abrechnungsart: "Festpreis" });
+    expect(r.text).toContain('"abrechnungsart": "Festpreis"');
+    expect((await call("projekt_aendern", { projekt_id: "p3", abrechnungsart: "Pauschal" })).isError).toBe(true);
+    expect(calls.filter((x) => x.method !== "GET").map((x) => x.body)).toEqual([
+      { client_id: "c1", name: "Neu", custom_value1: "Time & Material", private_notes: MARKER },
+      { custom_value1: "Festpreis" },
+    ]);
   });
 
   it("sendet beim Ändern auch 0 und leere Notizen", async () => {

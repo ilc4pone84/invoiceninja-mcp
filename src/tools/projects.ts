@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { NinjaClient } from "../ninja.js";
 import type { Notifier } from "../notify.js";
+import { BILLING_TYPES, billingType } from "../timelog.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 import { READ } from "./read.js";
@@ -13,7 +14,10 @@ const id = z.string().regex(/^[A-Za-z0-9]{1,32}$/, "ID aus Invoice Ninja");
 const NO_RATE = "kein eigener Satz, es gilt der Standardsatz von Kunde oder Firma";
 const RATE_CHANGED = "Der neue Stundensatz gilt für neue Aufgaben und für vorhandene ohne eigenen Satz. Aufgaben mit eigenem Satz behalten ihn.";
 
+const NO_TYPE = "nicht gesetzt, ohne sie lässt sich das Projekt nicht abrechnen";
+
 const fields = {
+  abrechnungsart: z.enum(BILLING_TYPES).optional().describe("Time & Material = nach Aufwand aus den Zeiten, Festpreis = vereinbarter Betrag. Im Zweifel den Nutzer fragen"),
   stundensatz: z.number().min(0).max(10_000).optional().describe("Netto oder brutto wie in den Firmeneinstellungen. 0 = Standardsatz von Kunde oder Firma"),
   budget_stunden: z.number().min(0).max(100_000).optional().describe("Budget in Stunden, 0 = kein Budget"),
   budget_betrag: z.number().min(0).max(10_000_000).optional().describe("Budget als Betrag, 0 = kein Budget"),
@@ -29,6 +33,7 @@ type Fields = { [K in keyof typeof fields]?: z.infer<(typeof fields)[K]> } & { n
 function projectBody(a: Fields): Record<string, unknown> {
   const all = {
     name: a.name,
+    custom_value1: a.abrechnungsart,
     task_rate: a.stundensatz,
     budgeted_hours: a.budget_stunden,
     budgeted_amount: a.budget_betrag,
@@ -47,6 +52,7 @@ function summary(p: Ninja) {
     name: p.name,
     kunde: f.clientName(p) || undefined,
     kunde_id: p.client_id,
+    abrechnungsart: billingType(p) ?? (p.custom_value1 ? `unbekannter Wert „${p.custom_value1}“` : NO_TYPE),
     stundensatz: rate > 0 ? rate : NO_RATE,
     budget_stunden: Number(p.budgeted_hours ?? 0) || undefined,
     budget_betrag: Number(p.budgeted_amount ?? 0) || undefined,
@@ -69,7 +75,7 @@ export function registerProjectTools(server: McpServer, ninja: NinjaClient, noti
     "projekte_auflisten",
     {
       title: "Projekte auflisten",
-      description: "Listet aktive Projekte mit Stundensatz, Budget und Fälligkeit, wahlweise nach Suchbegriff oder Kunde.",
+      description: "Listet aktive Projekte mit Abrechnungsart, Stundensatz, Budget und Fälligkeit, wahlweise nach Suchbegriff oder Kunde.",
       inputSchema: {
         suche: z.string().max(100).optional().describe("Suchbegriff in Projektname, Kundenname und Notizen"),
         kunde_id: id.optional(),
@@ -100,7 +106,7 @@ export function registerProjectTools(server: McpServer, ninja: NinjaClient, noti
     "projekt_anzeigen",
     {
       title: "Projekt anzeigen",
-      description: "Zeigt ein Projekt mit Stundensatz, Budget, Fälligkeit und Notizen.",
+      description: "Zeigt ein Projekt mit Abrechnungsart, Stundensatz, Budget, Fälligkeit und Notizen.",
       inputSchema: { projekt_id: id },
       annotations: READ,
     },

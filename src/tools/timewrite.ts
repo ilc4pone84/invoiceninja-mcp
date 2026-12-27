@@ -1,34 +1,17 @@
 // Schreibende Werkzeuge für Zeiten.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { NinjaError, type NinjaClient } from "../ninja.js";
+import { formatHours } from "../billing.js";
+import type { NinjaClient } from "../ninja.js";
 import type { Notifier } from "../notify.js";
 import { changeEntry, checkEntry, findOverlaps, findRunning, findStart, insertEntry, localToUnix, removeEntry, sameLog, serializeLog, stopEntry } from "../timeedit.js";
 import { parseLog, parseLogForChange, seconds, standOf, toLocal, type Entry } from "../timelog.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 import { id } from "./read.js";
+import { inTurn, writeOnce } from "./safewrite.js";
 import { entryDetail, loadActiveTasks, names, nowSeconds, taskDetail } from "./times.js";
 import { UPDATE, WRITE } from "./write.js";
-
-const fmtHours = (sec: number) => (sec / 3600).toFixed(2).replace(".", ",");
-
-/** Ob Invoice Ninja die Anfrage klar abgelehnt hat. Sonst kann sie trotz Fehler ausgeführt sein. */
-const rejected = (e: unknown) => e instanceof NinjaError && e.status !== undefined && e.status >= 300 && e.status < 500;
-
-/**
- * Führt einen Schreibzugriff aus. Eine klare Ablehnung bleibt unverändert. Sonst kann er trotz Fehler gespeichert sein:
- * Der Aufrufer bekommt answer, ins Serverlog geht nur der Grund. Wiederholt wird nichts.
- */
-async function writeOnce<T>(write: () => Promise<T>, answer: (reason: string) => string): Promise<T> {
-  try {
-    return await write();
-  } catch (e) {
-    if (rejected(e)) throw e;
-    const reason = (e as Error).message;
-    throw new f.AnswerError(reason, answer(reason));
-  }
-}
 
 /** Legt eine Aufgabe an. */
 function createTask(ninja: NinjaClient, body: { project_id: string; description: string; time_log: string }): Promise<Ninja> {
@@ -38,20 +21,8 @@ function createTask(ninja: NinjaClient, body: { project_id: string; description:
   );
 }
 
-/** Letzter Vorgang je Schlüssel: die ID einer Aufgabe oder START. Auf Modulebene, weil je Anfrage ein neuer MCP-Server entsteht. */
-const queue = new Map<string, Promise<void>>();
 /** Schlüssel für alle Timerstarts. Keine ID aus Invoice Ninja enthält einen Unterstrich. */
 const START = "timer_starten";
-
-/** Führt Vorgänge mit demselben Schlüssel nacheinander aus, auch wenn der vorige gescheitert ist. */
-function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const result = (queue.get(key) ?? Promise.resolve()).then(run);
-  const done = result.then(() => {}, () => {}).then(() => {
-    if (queue.get(key) === done) queue.delete(key);
-  });
-  queue.set(key, done);
-  return result;
-}
 
 /** Warum sich die Zeiten einer Aufgabe nicht ändern lassen. Braucht include=invoice. */
 function lockReason(task: Ninja): string | undefined {
@@ -220,7 +191,7 @@ export function registerTimeWriteTools(server: McpServer, ninja: NinjaClient, no
   async function report(action: Action, field: "angelegt" | "geaendert", written: Written, active?: ActiveTasks) {
     const { task, change, now } = written;
     const { entry, hinweis } = storedAs(written);
-    await notify(`${action}: Aufgabe ID ${task.id}, ${fmtHours(seconds(entry, now))} h`);
+    await notify(`${action}: Aufgabe ID ${task.id}, ${formatHours(seconds(entry, now) / 3600)} h`);
     return f.result({
       entfernt: change.removed ? entryDetail(entry, zone, now) : undefined,
       [field]: taskDetail(task, zone, now),
