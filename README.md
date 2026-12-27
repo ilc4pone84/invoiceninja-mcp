@@ -1,6 +1,6 @@
 # invoiceninja-mcp
 
-MCP-Server für Invoice Ninja v5 auf olav. Claude liest Kunden, Projekte, Rechnungen, Angebote, Zahlungen und Ausgaben, legt Entwürfe an und pflegt Projekte. Betrieb, Zugang und Entscheidung stehen im Repo `homeserver-linux`: `docs/dienste/invoiceninja-mcp.md`, ADR 0007.
+MCP-Server für Invoice Ninja v5 auf olav. Claude liest Kunden, Projekte, Rechnungen, Angebote, Zahlungen, Ausgaben, Aufgaben und Zeiten, legt Entwürfe an und pflegt Projekte. Betrieb, Zugang und Entscheidung stehen im Repo `homeserver-linux`: `docs/dienste/invoiceninja-mcp.md`, ADR 0007.
 
 ## Grenzen
 
@@ -16,9 +16,11 @@ Jeder Entwurf, jede Ausgabe, jeder Kunde und jedes angelegte Projekt trägt `Ang
 
 ## Werkzeuge
 
-Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_auflisten`, `rechnung_anzeigen`, `angebote_auflisten`, `angebot_anzeigen`, `zahlungen_auflisten`, `ausgaben_auflisten`, `stammdaten_auflisten`, `auswertung`, `projekte_auflisten`, `projekt_anzeigen`.
+Lesen: `verbindung_pruefen`, `kunden_suchen`, `kunde_anzeigen`, `rechnungen_auflisten`, `rechnung_anzeigen`, `angebote_auflisten`, `angebot_anzeigen`, `zahlungen_auflisten`, `ausgaben_auflisten`, `stammdaten_auflisten`, `auswertung`, `projekte_auflisten`, `projekt_anzeigen`, `aufgaben_auflisten`, `aufgabe_anzeigen`, `stunden_auswerten`.
 
 Schreiben: `rechnung_entwurf_anlegen`, `rechnung_entwurf_aendern`, `angebot_entwurf_anlegen`, `angebot_entwurf_aendern`, `ausgabe_anlegen`, `kunde_anlegen`, `projekt_anlegen`, `projekt_aendern`.
+
+Beträge in `stunden_auswerten` sind berechnet (Stunden mal Satz von Aufgabe oder Projekt) und nicht aus der Rechnung gelesen. Hat beides keinen Satz, gilt in Invoice Ninja der Standardsatz, den der Server nicht kennt. Die Ausgabe weist diese Stunden getrennt aus.
 
 ## Anmeldung
 
@@ -34,6 +36,7 @@ Der Server steht hinter Cloudflare Access mit Managed OAuth. Er prüft das Acces
 | `CF_ACCESS_TEAM_DOMAIN` | ja | `https://<team>.cloudflareaccess.com` |
 | `CF_ACCESS_AUD` | ja | AUD der Access-App |
 | `ALLOWED_EMAILS` | ja | durch Komma getrennt |
+| `TIMEZONE` | nein | Zeitzone, die über den Tag eines Zeiteintrags entscheidet, Standard `Europe/Berlin` |
 | `NTFY_TOPIC` | nein | Thema auf ntfy.sh, ohne fällt die Meldung weg |
 | `AUTH_MODE` | nein | `cloudflare_access` (Standard) oder `none`, das nur mit `ALLOW_INSECURE_NO_AUTH=1` startet und nur für lokale Tests gedacht ist |
 
