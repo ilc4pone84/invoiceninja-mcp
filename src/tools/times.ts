@@ -2,15 +2,31 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ListResponse, NinjaClient } from "../ninja.js";
-import { dayEnd, dayStart, parseLog, seconds, standOf, summarize, toLocal, type Entry, type ProjectTotals, type Sum, type Totals } from "../timelog.js";
+import { dayEnd, dayStart, parseLog, seconds, standOf, summarize, toLocal, type Entry, type ProjectTotals, type Sum, type TaskLog, type Totals } from "../timelog.js";
 import * as f from "./format.js";
 import type { Ninja } from "./format.js";
 import { date, id, page, paging, READ } from "./read.js";
 
 const INCLUDE = "client,project,status,invoice";
 const hours = (sec: number) => f.round2(sec / 3600);
-const names = (ts: Ninja[]) => ts.map((t) => `${t.number || "ohne Nummer"} (${t.id})`).join(", ");
-const nowSeconds = () => Math.floor(Date.now() / 1000);
+export const names = (ts: Ninja[]) => ts.map((t) => `${t.number || "ohne Nummer"} (${t.id})`).join(", ");
+export const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/** Alle aktiven Aufgaben mit ihren Zeiten. Unlesbare stehen getrennt, bei mehr als 5000 ist truncated gesetzt. */
+export async function loadActiveTasks(ninja: NinjaClient, query: Record<string, string | undefined> = {}) {
+  // Über mehrere Seiten braucht es eine eindeutige Reihenfolge. Das Datum ist keine.
+  const { items, truncated } = await ninja.getAll<Ninja>("/tasks", { ...query, status: "active", sort: "id|desc" });
+  const tasks: TaskLog[] = [];
+  const unreadable: Ninja[] = [];
+  for (const task of items) {
+    try {
+      tasks.push({ task, entries: parseLog(task.time_log) });
+    } catch {
+      unreadable.push(task);
+    }
+  }
+  return { tasks, unreadable, truncated };
+}
 
 /** Stunden einer Aufgabe, bei unlesbaren Zeiten der Fehler statt der Stunden. */
 function times(t: Ninja, zone: string, now: number) {
@@ -47,6 +63,26 @@ function summary(t: Ninja, zone: string, now: number) {
     stand_hinweis: hinweis,
     rechnung_id: t.invoice_id || undefined,
     ...times(t, zone, now).fields,
+  };
+}
+
+export function entryDetail(e: Entry, zone: string, now: number) {
+  return {
+    beginn: toLocal(e.start, zone),
+    ende: e.end === null ? "läuft" : toLocal(e.end, zone),
+    stunden: hours(seconds(e, now)),
+    text: e.text || undefined,
+    abrechenbar: e.billable,
+  };
+}
+
+/** Aufgabe mit jedem Zeiteintrag. Unlesbare Zeiten stehen als Fehler darin und werfen nicht. */
+export function taskDetail(t: Ninja, zone: string, now: number) {
+  return {
+    ...summary(t, zone, now),
+    archiviert: Boolean(t.archived_at) || undefined,
+    geloescht: Boolean(t.is_deleted) || undefined,
+    eintraege: times(t, zone, now).entries.map((e) => entryDetail(e, zone, now)),
   };
 }
 
@@ -151,19 +187,10 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
         });
       }
 
-      // Über mehrere Seiten braucht es eine eindeutige Reihenfolge. Das Datum ist keine, deshalb danach selbst nach dem ersten Eintrag sortieren.
-      const { items, truncated } = await ninja.getAll<Ninja>("/tasks", { ...query, sort: "id|desc" });
-      const unreadable: Ninja[] = [];
-      const hits = items
-        .flatMap((task) => {
-          try {
-            const entries = parseLog(task.time_log);
-            return entries.some((e) => e.end === null) ? [{ task, start: entries[0]!.start }] : [];
-          } catch {
-            unreadable.push(task);
-            return [];
-          }
-        })
+      const { tasks, unreadable, truncated } = await loadActiveTasks(ninja, query);
+      const hits = tasks
+        .filter((x) => x.entries.some((e) => e.end === null))
+        .map(({ task, entries }) => ({ task, start: entries[0]!.start }))
         .sort((a, b) => b.start - a.start);
       if (unreadable.length) hinweise.push(`Zeiten unlesbar, Timer nicht geprüft: ${names(unreadable)}`);
       if (truncated) hinweise.push("Mehr als 5000 Aufgaben, Liste unvollständig");
@@ -186,22 +213,7 @@ export function registerTimeTools(server: McpServer, ninja: NinjaClient, zone: s
     },
     async ({ aufgabe_id }) => {
       const t = (await ninja.get<{ data: Ninja }>(`/tasks/${aufgabe_id}`, { include: INCLUDE })).data;
-      const now = nowSeconds();
-      return f.result({
-        aufgabe: {
-          ...summary(t, zone, now),
-          archiviert: Boolean(t.archived_at) || undefined,
-          geloescht: Boolean(t.is_deleted) || undefined,
-          eintraege: times(t, zone, now).entries.map((e) => ({
-            beginn: toLocal(e.start, zone),
-            ende: e.end === null ? "läuft" : toLocal(e.end, zone),
-            stunden: hours(seconds(e, now)),
-            text: e.text || undefined,
-            abrechenbar: e.billable,
-          })),
-        },
-        zeitzone: zone,
-      });
+      return f.result({ aufgabe: taskDetail(t, zone, nowSeconds()), zeitzone: zone });
     },
   );
 

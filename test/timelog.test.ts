@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clip, dayEnd, dayStart, parseLog, rateOf, seconds, standOf, summarize, toLocal } from "../src/timelog.js";
+import { clip, dayEnd, dayStart, parseLog, parseLogForChange, rateOf, seconds, standOf, summarize, toLocal } from "../src/timelog.js";
 
 const BERLIN = "Europe/Berlin";
 const ts = (iso: string) => Date.parse(iso) / 1000;
@@ -22,6 +22,21 @@ describe("parseLog", () => {
   it.each([["[[1,2"], ['{"a":1}'], ["[1,2]"], ['[["x",2]]'], ["[[0,2]]"], ["[[1,-2]]"]])("%s wirft", (v) => {
     expect(() => parseLog(v)).toThrow(/unlesbar/);
   });
+});
+
+describe("parseLogForChange", () => {
+  it("erlaubt fehlende Felder und einen leeren Text", () => {
+    const log = [[1, 2], [3, 4, null], [5, 6, "", false], [7]];
+    expect(parseLogForChange(JSON.stringify(log))).toEqual(parseLog(log));
+    expect(parseLogForChange("")).toEqual([]);
+  });
+  it.each<[string, unknown[]]>([["Zahl als Text", [1, 2, 42]], ["false als Text", [1, 2, false, true]], ["fünftes Feld", [1, 2, "", true, null]]])(
+    "wirft, was parseLog noch liest: %s",
+    (_, entry) => {
+      expect(parseLog([[3, 4], entry])).toHaveLength(2);
+      expect(() => parseLogForChange([[3, 4], entry])).toThrow(/unerwartetes Format/);
+    },
+  );
 });
 
 describe("seconds", () => {

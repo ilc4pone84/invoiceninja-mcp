@@ -17,8 +17,14 @@ let calls: Call[] = [];
 let notes: string[] = [];
 const invoices: Record<string, Record<string, unknown>> = {
   draft1: { id: "draft1", number: "", client_id: "c1", status_id: "1", amount: 100, balance: 0, private_notes: "alt", line_items: [] },
+  linked1: {
+    id: "linked1", number: "", client_id: "c1", status_id: "1", amount: 100, balance: 0, private_notes: "alt",
+    line_items: [{ notes: "Pauschale", task_id: "" }, { notes: "Startseite", task_id: "t1" }],
+  },
   sent1: { id: "sent1", number: "R-1", client_id: "c1", status_id: "2", amount: 200, balance: 200, due_date: "2026-01-01" },
 };
+
+const quote: Record<string, unknown> = { ...invoices.linked1, id: "quote1" };
 
 const fakeNinja = (async (u: string, init: RequestInit) => {
   const url = new URL(u);
@@ -28,11 +34,12 @@ const fakeNinja = (async (u: string, init: RequestInit) => {
   const path = url.pathname.replace("/api/v1", "");
   const ok = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
   if (path === "/invoices" && method === "GET") {
-    return ok({ data: Object.values(invoices), meta: { pagination: { total: 2, count: 2, per_page: 25, current_page: 1, total_pages: 1 } } });
+    return ok({ data: Object.values(invoices), meta: { pagination: { total: 3, count: 3, per_page: 25, current_page: 1, total_pages: 1 } } });
   }
   const m = path.match(/^\/invoices\/(\w+)$/);
   if (m && method === "GET") return ok({ data: invoices[m[1]!] });
   if (m && method === "PUT") return ok({ data: { ...invoices[m[1]!], ...body, amount: 150 } });
+  if (path === "/quotes/quote1") return ok({ data: { ...quote, ...body } });
   if (path === "/invoices" && method === "POST") return ok({ data: { id: "new1", status_id: "1", amount: 119, ...body } });
   if (path === "/expenses" && method === "POST") return ok({ data: { id: "e1", ...body } });
   return new Response(JSON.stringify({ message: "nope" }), { status: 404 });
@@ -130,6 +137,33 @@ describe("MCP über HTTP", () => {
     const put = calls.find((x) => x.method === "PUT")!;
     expect(put.body).toEqual({ due_date: "2026-12-31", private_notes: "Angelegt von Claude über MCP\nalt" });
     expect(notes).toHaveLength(1);
+    await c.close();
+  });
+
+  it("ersetzt Positionen nur, wenn keine Aufgabe am Rechnungsentwurf hängt", async () => {
+    const c = await client();
+    const positionen = [{ text: "Beratung", menge: 2, preis: 50 }];
+    const r = await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", faellig: "2026-12-31", positionen } });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toBe("Am Entwurf hängen Aufgaben. Positionen bitte in der Weboberfläche ändern.");
+    expect(calls.map((x) => x.method)).toEqual(["GET"]);
+    expect(notes).toEqual([]);
+
+    await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "linked1", faellig: "2026-12-31" } });
+    await c.callTool({ name: "rechnung_entwurf_aendern", arguments: { rechnung_id: "draft1", positionen } });
+    const puts = calls.filter((x) => x.method === "PUT");
+    expect(puts.map((x) => x.url.pathname)).toEqual(["/api/v1/invoices/linked1", "/api/v1/invoices/draft1"]);
+    expect(puts[0]!.body).toEqual({ due_date: "2026-12-31", private_notes: "Angelegt von Claude über MCP\nalt" });
+    expect(puts[1]!.body!.line_items).toMatchObject([{ notes: "Beratung", quantity: 2, cost: 50 }]);
+    await c.close();
+  });
+
+  it("ersetzt Positionen eines Angebotsentwurfs auch mit Aufgaben", async () => {
+    const c = await client();
+    const r = await c.callTool({ name: "angebot_entwurf_aendern", arguments: { angebot_id: "quote1", positionen: [{ text: "Beratung", menge: 2, preis: 50 }] } });
+    expect(r.isError).toBeFalsy();
+    expect(calls.map((x) => `${x.method} ${x.url.pathname}`)).toEqual(["GET /api/v1/quotes/quote1", "PUT /api/v1/quotes/quote1"]);
+    expect(calls[1]!.body!.line_items).toMatchObject([{ notes: "Beratung", quantity: 2, cost: 50 }]);
     await c.close();
   });
 

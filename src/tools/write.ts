@@ -102,7 +102,7 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
       `${kind}_entwurf_aendern`,
       {
         title: `${label} ändern`,
-        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.`,
+        description: `Ändert einen ${label}. Geht nur, solange das Dokument ein Entwurf ist. Werden Positionen angegeben, ersetzen sie alle bisherigen.${kind === "rechnung" ? " Hängen Aufgaben am Entwurf, werden neue Positionen abgelehnt, die übrigen Felder bleiben änderbar." : ""}`,
         inputSchema: {
           [`${kind}_id`]: id,
           ...documentFields,
@@ -115,6 +115,11 @@ export function registerWriteTools(server: McpServer, ninja: NinjaClient, notify
         const cur = (await ninja.get<{ data: Ninja }>(`${path}/${docId}`)).data;
         if (String(cur.status_id) !== "1" || cur.is_deleted || cur.archived_at) {
           return f.errorResult(`${docId} ist kein offener Entwurf (Status ${cur.status_id}). Nur Entwürfe dürfen geändert werden.`);
+        }
+        // Neue Positionen tragen keine task_id, Invoice Ninja löst die Aufgaben dann von der Rechnung.
+        // Sie wären wieder änderbar und könnten doppelt abgerechnet werden.
+        if (kind === "rechnung" && args.positionen && ((cur.line_items ?? []) as Ninja[]).some((p) => p.task_id)) {
+          return f.errorResult("Am Entwurf hängen Aufgaben. Positionen bitte in der Weboberfläche ändern.");
         }
         const body = documentBody(marker, args as Parameters<typeof documentBody>[1], String(cur.private_notes ?? ""));
         const r = await ninja.put<{ data: Ninja }>(`${path}/${docId}`, body);
